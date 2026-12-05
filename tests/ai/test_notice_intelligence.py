@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
@@ -70,7 +71,7 @@ def test_analyze_notice_normal_pdf_path(tmp_path: Path) -> None:
         "backend.app.services.gemini.notice_analysis.extract_text_from_pdf",
         return_value=("[Page 1]\nLalitpur Metropolitan City Tender Notice", 1),
     ):
-        result = analyzeNotice(pdf_path, "both", client=client)
+        result = asyncio.run(analyzeNotice(pdf_path, "both", client=client))
 
     assert result["title"] == "Ward 2 Drainage Repair"
     assert result["sourcePages"] == [1]
@@ -100,7 +101,7 @@ def test_analyze_notice_multipage_pdf_preserves_pages() -> None:
         "backend.app.services.gemini.notice_analysis.extract_text_from_pdf",
         return_value=("[Page 1]\nPark Upgrade\n\n[Page 2]\nApproved budget: NPR 40,00,000", 2),
     ):
-        result = analyzeNotice(b"%PDF-1.4 fake", "both", client=client)
+        result = asyncio.run(analyzeNotice(b"%PDF-1.4 fake", "both", client=client))
 
     assert result["sourcePages"] == [1, 2]
     assert result["deadline"] is None
@@ -127,7 +128,7 @@ def test_analyze_notice_missing_budget_and_ambiguous_dates() -> None:
     }
     client = _mock_client(payload)
 
-    result = analyzeNotice("Road Closure Notice. Works start next week.", "both", client=client)
+    result = asyncio.run(analyzeNotice("Road Closure Notice. Works start next week.", "both", client=client))
     assert result["budgetText"] is None
     assert len(result["uncertainties"]) == 1
 
@@ -152,7 +153,7 @@ def test_analyze_notice_nepali_notice() -> None:
     }
     client = _mock_client(payload)
 
-    result = analyzeNotice("वडा नं. ३ कार्यालयको खानेपानी मर्मत सूचना", "both", client=client)
+    result = asyncio.run(analyzeNotice("वडा नं. ३ कार्यालयको खानेपानी मर्मत सूचना", "both", client=client))
     assert result["title"] == "खानेपानी मर्मत सूचना"
     assert result["summaryNe"] != ""
 
@@ -178,7 +179,7 @@ def test_scanned_pdf_falls_back_to_multimodal_bytes() -> None:
     }
     client = _mock_client(payload)
 
-    result = analyzeNotice(pdf_bytes, "both", client=client)
+    result = asyncio.run(analyzeNotice(pdf_bytes, "both", client=client))
     assert result["title"] == "Scanned Tender"
     call_kwargs = client.models.generate_content.call_args.kwargs
     assert isinstance(call_kwargs["contents"], list)
@@ -187,7 +188,7 @@ def test_scanned_pdf_falls_back_to_multimodal_bytes() -> None:
 
 def test_empty_or_corrupted_pdf_raises() -> None:
     with pytest.raises(PDFProcessingError):
-        analyzeNotice(b"")
+        asyncio.run(analyzeNotice(b""))
 
     with pytest.raises(PDFProcessingError):
         extract_text_from_pdf(b"not a valid pdf at all")
@@ -197,7 +198,7 @@ def test_unsupported_file_extension_raises(tmp_path: Path) -> None:
     txt_file = tmp_path / "notice.txt"
     txt_file.write_text("hello", encoding="utf-8")
     with pytest.raises(PDFProcessingError):
-        analyzeNotice(txt_file)
+        asyncio.run(analyzeNotice(txt_file))
 
 
 def test_gemini_api_failure_raises() -> None:
@@ -207,4 +208,4 @@ def test_gemini_api_failure_raises() -> None:
         response_json={"error": {"message": "Service unavailable"}},
     )
     with pytest.raises(GeminiServiceError):
-        analyzeNotice("Valid notice text", "both", client=client)
+        asyncio.run(analyzeNotice("Valid notice text", "both", client=client))

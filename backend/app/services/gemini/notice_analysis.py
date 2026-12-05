@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from pathlib import Path
 from typing import BinaryIO, Literal
@@ -127,7 +128,24 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> tuple[str, int]:
     return "\n\n".join(pages_text), page_count
 
 
-def analyzeNotice(
+async def analyzeNotice(
+    documentText: str | Path | bytes | BinaryIO,
+    language: Literal["en", "ne", "both"] = "both",
+    *,
+    client: genai.Client | None = None,
+    model: str | None = None,
+) -> dict:
+    """Async wrapper to analyze a government notice PDF or document text using Gemini."""
+    return await asyncio.to_thread(
+        _analyze_notice_sync,
+        documentText,
+        language,
+        client=client,
+        model=model,
+    )
+
+
+def _analyze_notice_sync(
     fileRef: str | Path | bytes | BinaryIO,
     languagePreference: Literal["en", "ne", "both"] = "both",
     *,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
 from google import genai
@@ -80,3 +81,23 @@ def classify_issue(
         model=model,
     )
     return result.model_dump()
+
+
+async def classifyIssue(
+    description: str,
+    image: bytes | None = None,
+    mime_type: str | None = None,
+    *,
+    client: genai.Client | None = None,
+    model: str | None = None,
+) -> dict:
+    """Async wrapper for classify_issue."""
+    resolved_mime = mime_type or ("image/jpeg" if image is not None else None)
+    return await asyncio.to_thread(
+        classify_issue,
+        description,
+        image,
+        resolved_mime,
+        client=client,
+        model=model,
+    )

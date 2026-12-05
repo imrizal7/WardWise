@@ -7,7 +7,7 @@ from .gemini_service import (
     GeminiServiceError,
     create_gemini_client,
 )
-from .issue_classification import IssueClassificationResult, classify_issue
+from .issue_classification import IssueClassificationResult, classifyIssue, classify_issue
 from .notice_analysis import (
     NoticeAnalysisResult,
     PDFProcessingError,
@@ -15,7 +15,12 @@ from .notice_analysis import (
     analyze_notice,
     extract_text_from_pdf,
 )
-from .notice_qa import NoticeEvidence, NoticeQAResult, answer_notice_question
+from .notice_qa import (
+    NoticeEvidence,
+    NoticeQAResult,
+    answerNoticeQuestion,
+    answer_notice_question,
+)
 
 __all__ = [
     "GeminiConfigurationError",
@@ -29,7 +34,9 @@ __all__ = [
     "PDFProcessingError",
     "analyzeNotice",
     "analyze_notice",
+    "answerNoticeQuestion",
     "answer_notice_question",
+    "classifyIssue",
     "classify_issue",
     "create_gemini_client",
     "extract_text_from_pdf",
