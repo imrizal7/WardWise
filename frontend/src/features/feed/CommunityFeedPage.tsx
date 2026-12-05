@@ -1,33 +1,47 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IssueCard } from '../../components/cards/IssueCard';
+import { IssueDetailModal } from '../../components/cards/IssueDetailModal';
 import { NoticeCard } from '../../components/cards/NoticeCard';
 import { StatusBanner } from '../../components/common/StatusBanner';
 import { ApiError, getFeed, setMockModeOverride } from '../../services/api';
-import type { FeedFilterType, FeedItem } from '../../types/wardwise';
+import type { CitizenIssueFeedItem, FeedFilterType, FeedItem } from '../../types/wardwise';
 
 interface CommunityFeedPageProps {
   mockMode: boolean;
   onSyncMockMode: () => void;
 }
 
-const WARD_OPTIONS = [
-  { value: 'all', label: 'All Wards / Locations' },
-  { value: 'Ward 4', label: 'Ward 4' },
-  { value: 'Ward 10', label: 'Ward 10' },
-  { value: 'Ward 1', label: 'Ward 1' },
-  { value: 'Ward 2', label: 'Ward 2' },
-  { value: 'Ward 3', label: 'Ward 3' },
-  { value: 'Ward 5', label: 'Ward 5' },
-];
+const DEFAULT_WARDS = ['Ward 1', 'Ward 2', 'Ward 3', 'Ward 4', 'Ward 5', 'Ward 10'];
 
 export function CommunityFeedPage({ mockMode, onSyncMockMode }: CommunityFeedPageProps) {
   const [filterType, setFilterType] = useState<FeedFilterType>('all');
   const [selectedWard, setSelectedWard] = useState<string>('all');
   const [items, setItems] = useState<FeedItem[]>([]);
+  const [selectedIssue, setSelectedIssue] = useState<CitizenIssueFeedItem | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<{ message: string; isNetwork: boolean } | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+
+  const wardOptions = useMemo(() => {
+    const discovered = new Set<string>(DEFAULT_WARDS);
+    for (const item of items) {
+      if (item.recordType === 'citizen_issue_report' && item.ward) {
+        discovered.add(item.ward);
+      } else if (item.recordType === 'official_source_notice' && item.extraction.location) {
+        const match = item.extraction.location.match(/Ward\s*\d+/i);
+        if (match) {
+          discovered.add(match[0]);
+        }
+      }
+    }
+    return [
+      { value: 'all', label: 'All Wards / Locations' },
+      ...Array.from(discovered)
+        .sort()
+        .map((w) => ({ value: w, label: w })),
+    ];
+  }, [items]);
 
   const refreshFeed = useCallback(() => {
     setLoading(true);
@@ -142,7 +156,7 @@ export function CommunityFeedPage({ mockMode, onSyncMockMode }: CommunityFeedPag
             value={selectedWard}
             onChange={(e) => setSelectedWard(e.target.value)}
           >
-            {WARD_OPTIONS.map((opt) => (
+            {wardOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -198,12 +212,14 @@ export function CommunityFeedPage({ mockMode, onSyncMockMode }: CommunityFeedPag
               item.recordType === 'official_source_notice' ? (
                 <NoticeCard key={item.id} item={item} />
               ) : (
-                <IssueCard key={item.id} item={item} />
+                <IssueCard key={item.id} item={item} onSelect={setSelectedIssue} />
               )
             )}
           </div>
         </>
       ) : null}
+
+      <IssueDetailModal issue={selectedIssue} onClose={() => setSelectedIssue(null)} />
     </div>
   );
 }

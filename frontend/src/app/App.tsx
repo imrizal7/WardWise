@@ -27,7 +27,10 @@ export function App() {
             path="/notices"
             element={<NoticesListPage mockMode={mockMode} onSyncMockMode={syncMockMode} />}
           />
-          <Route path="/notices/:id" element={<NoticeDetailsPage />} />
+          <Route
+            path="/notices/:id"
+            element={<NoticeDetailsPage mockMode={mockMode} onSyncMockMode={syncMockMode} />}
+          />
           <Route path="/report" element={<ReportIssuePage />} />
           <Route path="/admin/import" element={<NoticeImportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

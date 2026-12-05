@@ -64,8 +64,8 @@ export function ReportIssuePage() {
     setError(null);
     setSubmittedReport(null);
 
-    if (!description.trim()) {
-      setError('Please describe the local issue before analyzing.');
+    if (description.trim().length < 10) {
+      setError('Please describe the local issue in at least 10 characters before analyzing.');
       return;
     }
     if (!location.trim()) {
@@ -75,7 +75,8 @@ export function ReportIssuePage() {
 
     setAnalyzing(true);
     try {
-      const res = await analyzeIssue(description.trim(), location.trim(), photoFile);
+      const combinedLocation = ward.trim() ? `${ward.trim()}, ${location.trim()}` : location.trim();
+      const res = await analyzeIssue(description.trim(), combinedLocation, photoFile);
       setAnalysis(res.data);
       setSelectedCategory(res.data.category);
       setAnalysisIsMock(res.isMock);
@@ -254,10 +255,34 @@ export function ReportIssuePage() {
               </span>
             </div>
 
-            {photoPreviewUrl ? (
+            {photoPreviewUrl && photoFile ? (
               <div style={{ marginBottom: '1rem' }}>
-                <div className="ww-label" style={{ marginBottom: '0.35rem' }}>
-                  Photo Preview
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    marginBottom: '0.4rem',
+                  }}
+                >
+                  <div className="ww-label" style={{ margin: 0 }}>
+                    Photo Preview ({photoFile.name} ·{' '}
+                    {Math.max(1, Math.round(photoFile.size / 1024))} KB)
+                  </div>
+                  <button
+                    type="button"
+                    className="ww-btn ww-btn-secondary ww-btn-sm"
+                    onClick={() => {
+                      URL.revokeObjectURL(photoPreviewUrl);
+                      setPhotoFile(null);
+                      setPhotoPreviewUrl(null);
+                    }}
+                    disabled={analyzing || submitting}
+                  >
+                    Remove Photo
+                  </button>
                 </div>
                 <img
                   src={photoPreviewUrl}
@@ -297,6 +322,23 @@ export function ReportIssuePage() {
               <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.1rem', color: 'var(--navy-900)' }}>
                 2. Review Suggestion & Confirm Report
               </h2>
+
+              <div className="ww-meta-grid" style={{ marginBottom: '1rem' }}>
+                <div>
+                  <div className="ww-meta-item-label">Selected Ward</div>
+                  <div className="ww-meta-item-value">{ward.trim() || 'Not specified separately'}</div>
+                </div>
+                <div>
+                  <div className="ww-meta-item-label">Landmark / Location</div>
+                  <div className="ww-meta-item-value">{location.trim()}</div>
+                </div>
+                <div>
+                  <div className="ww-meta-item-label">AI-Suggested Category</div>
+                  <div className="ww-meta-item-value">
+                    {ISSUE_CATEGORY_LABELS[analysis.category] || analysis.category} (suggestion only)
+                  </div>
+                </div>
+              </div>
 
               <div className="ww-grid-2">
                 <div className="ww-field">

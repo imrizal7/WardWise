@@ -4,6 +4,7 @@ import type {
   FeedFilterType,
   FeedItem,
   IssueAnalysisResponse,
+  IssueCategory,
   NoticeAnalyzeResponse,
   NoticeExtraction,
   NoticePublishRequest,
@@ -17,10 +18,21 @@ import {
   INITIAL_MOCK_FEED,
 } from './mockData';
 
-const RAW_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000';
+const RAW_BASE_URL =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000';
 export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
 
 const ENV_USE_MOCK = String(import.meta.env.VITE_USE_MOCK_API || '').toLowerCase() === 'true';
+
+const ALLOWED_ISSUE_CATEGORIES = new Set<IssueCategory>([
+  'pothole',
+  'drainage',
+  'waste',
+  'streetlight',
+  'footpath',
+  'water_supply',
+  'other',
+]);
 
 let mockModeOverride: boolean | null = null;
 let mockFeedStore: FeedItem[] = [...INITIAL_MOCK_FEED];
@@ -48,13 +60,51 @@ export class ApiError extends Error {
   }
 }
 
+interface FastApiValidationItem {
+  loc?: Array<string | number>;
+  msg?: string;
+}
+
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
-    const data = (await response.json()) as { detail?: string; message?: string };
-    return data.detail || data.message || `Request failed with status ${response.status}`;
+    const data = (await response.json()) as {
+      detail?: string | FastApiValidationItem[];
+      message?: string;
+      error?: string;
+    };
+
+    if (typeof data.detail === 'string' && data.detail.trim()) {
+      return data.detail;
+    }
+    if (Array.isArray(data.detail) && data.detail.length > 0) {
+      const formatted = data.detail
+        .map((item) => {
+          const field = item.loc && item.loc.length > 0 ? item.loc[item.loc.length - 1] : null;
+          return field && item.msg ? `${String(field)}: ${item.msg}` : item.msg;
+        })
+        .filter(Boolean)
+        .join('; ');
+      if (formatted) {
+        return formatted;
+      }
+    }
+    if (typeof data.message === 'string' && data.message.trim()) {
+      return data.message;
+    }
+    if (typeof data.error === 'string' && data.error.trim()) {
+      return data.error;
+    }
   } catch {
-    return `Request failed with status ${response.status}`;
+    // Ignore non-JSON error bodies and fall back to status text
   }
+
+  if (response.status === 401 || response.status === 403) {
+    return `Authorization required (${response.status}). Check demo-admin credentials.`;
+  }
+  if (response.status === 413) {
+    return 'Uploaded file is too large for the backend limit.';
+  }
+  return `Request failed with status ${response.status}`;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -74,26 +124,50 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(message, response.status, false);
   }
 
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError('Backend returned an invalid JSON response.', response.status, false);
+  }
 }
 
-function normalizeNoticeExtraction(raw: Partial<NoticeExtraction>): NoticeExtraction {
+function normalizeNoticeExtraction(raw: Partial<NoticeExtraction> | undefined): NoticeExtraction {
+  const safe = raw || {};
   return {
-    noticeType: raw.noticeType ?? null,
-    title: raw.title ?? null,
-    issuingAuthority: raw.issuingAuthority ?? null,
-    publishedDate: raw.publishedDate ?? null,
-    deadline: raw.deadline ?? null,
-    projectName: raw.projectName ?? null,
-    location: raw.location ?? null,
-    budgetText: raw.budgetText ?? null,
-    tenderReference: raw.tenderReference ?? null,
-    summaryEn: raw.summaryEn ?? null,
-    summaryNe: raw.summaryNe ?? null,
-    keyPoints: Array.isArray(raw.keyPoints) ? raw.keyPoints : [],
-    missingFields: Array.isArray(raw.missingFields) ? raw.missingFields : [],
-    uncertainties: Array.isArray(raw.uncertainties) ? raw.uncertainties : [],
-    sourcePages: Array.isArray(raw.sourcePages) ? raw.sourcePages : [],
+    noticeType: safe.noticeType ?? null,
+    title: safe.title ?? null,
+    issuingAuthority: safe.issuingAuthority ?? null,
+    publishedDate: safe.publishedDate ?? null,
+    deadline: safe.deadline ?? null,
+    projectName: safe.projectName ?? null,
+    location: safe.location ?? null,
+    budgetText: safe.budgetText ?? null,
+    tenderReference: safe.tenderReference ?? null,
+    summaryEn: safe.summaryEn ?? null,
+    summaryNe: safe.summaryNe ?? null,
+    keyPoints: Array.isArray(safe.keyPoints) ? safe.keyPoints : [],
+    missingFields: Array.isArray(safe.missingFields) ? safe.missingFields : [],
+    uncertainties: Array.isArray(safe.uncertainties) ? safe.uncertainties : [],
+    sourcePages: Array.isArray(safe.sourcePages) ? safe.sourcePages : [],
+  };
+}
+
+function normalizeFeedItem(raw: FeedItem): FeedItem {
+  if (raw.recordType === 'official_source_notice') {
+    return {
+      ...raw,
+      aiSummaryLabel: raw.aiSummaryLabel || 'AI-Generated Summary',
+      extraction: normalizeNoticeExtraction(raw.extraction),
+    };
+  }
+  return {
+    ...raw,
+    status: raw.status || 'awaiting_review',
+    category: ALLOWED_ISSUE_CATEGORIES.has(raw.category) ? raw.category : 'other',
+    aiSummary: raw.aiSummary ?? null,
+    ward: raw.ward ?? null,
+    photoUrl: raw.photoUrl ?? null,
+    citizenLabel: raw.citizenLabel || 'Citizen-submitted · Awaiting review',
   };
 }
 
@@ -130,8 +204,8 @@ export async function getFeed(params?: {
   }
   const query = search.toString() ? `?${search.toString()}` : '';
   const data = await requestJson<FeedItem[] | { items: FeedItem[] }>(`/api/feed${query}`);
-  const items = Array.isArray(data) ? data : data.items || [];
-  return { items, isMock: false };
+  const rawItems = Array.isArray(data) ? data : data.items || [];
+  return { items: rawItems.map(normalizeFeedItem), isMock: false };
 }
 
 export async function analyzeNotice(
@@ -143,6 +217,7 @@ export async function analyzeNotice(
     return { data: buildMockNoticeExtraction(file, sourceUrl), isMock: true };
   }
 
+  // Do NOT set Content-Type manually; browser sets multipart/form-data boundary
   const formData = new FormData();
   formData.append('file', file);
   if (sourceUrl && sourceUrl.trim()) {
@@ -178,7 +253,7 @@ export async function analyzeNotice(
 
 export async function publishNotice(
   payload: NoticePublishRequest,
-  adminToken = 'demo-admin'
+  adminRole = 'demo-admin'
 ): Promise<{ item: OfficialNoticeFeedItem; isMock: boolean }> {
   if (isMockModeEnabled()) {
     await new Promise((r) => setTimeout(r, 350));
@@ -196,16 +271,20 @@ export async function publishNotice(
     return { item: created, isMock: true };
   }
 
-  const item = await requestJson<OfficialNoticeFeedItem>('/api/notices/publish', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Admin-Role': adminToken,
-    },
-    body: JSON.stringify(payload),
-  });
+  const raw = await requestJson<OfficialNoticeFeedItem | { item: OfficialNoticeFeedItem }>(
+    '/api/notices/publish',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Role': adminRole,
+      },
+      body: JSON.stringify(payload),
+    }
+  );
 
-  return { item, isMock: false };
+  const item = 'item' in raw ? raw.item : raw;
+  return { item: normalizeFeedItem(item) as OfficialNoticeFeedItem, isMock: false };
 }
 
 export async function askNoticeQuestion(
@@ -220,7 +299,7 @@ export async function askNoticeQuestion(
     };
   }
 
-  const data = await requestJson<NoticeQuestionResponse>(
+  const raw = await requestJson<Partial<NoticeQuestionResponse>>(
     `/api/notices/${encodeURIComponent(noticeId)}/ask`,
     {
       method: 'POST',
@@ -231,7 +310,14 @@ export async function askNoticeQuestion(
     }
   );
 
-  return { data, isMock: false };
+  return {
+    data: {
+      answer: raw.answer || 'The source document does not specify this.',
+      cannotAnswer: Boolean(raw.cannotAnswer),
+      evidence: Array.isArray(raw.evidence) ? raw.evidence : [],
+    },
+    isMock: false,
+  };
 }
 
 export async function analyzeIssue(
@@ -244,6 +330,7 @@ export async function analyzeIssue(
     return { data: buildMockIssueAnalysis(description, location), isMock: true };
   }
 
+  // Do NOT set Content-Type manually; browser sets multipart/form-data boundary
   const formData = new FormData();
   formData.append('description', description);
   formData.append('location', location);
@@ -251,12 +338,24 @@ export async function analyzeIssue(
     formData.append('image', photoFile);
   }
 
-  const data = await requestJson<IssueAnalysisResponse>('/api/issues/analyze', {
+  const raw = await requestJson<Partial<IssueAnalysisResponse>>('/api/issues/analyze', {
     method: 'POST',
     body: formData,
   });
 
-  return { data, isMock: false };
+  const category =
+    raw.category && ALLOWED_ISSUE_CATEGORIES.has(raw.category) ? raw.category : 'other';
+
+  return {
+    data: {
+      category,
+      summary: raw.summary || '',
+      missingDetails: Array.isArray(raw.missingDetails) ? raw.missingDetails : [],
+      confidence: raw.confidence || 'medium',
+      caveats: Array.isArray(raw.caveats) ? raw.caveats : [],
+    },
+    isMock: false,
+  };
 }
 
 export async function createIssue(
@@ -281,6 +380,7 @@ export async function createIssue(
     return { item: created, isMock: true };
   }
 
+  // Do NOT set Content-Type manually; browser sets multipart/form-data boundary
   const formData = new FormData();
   formData.append('description', payload.description);
   formData.append('location', payload.location);
@@ -296,10 +396,14 @@ export async function createIssue(
     formData.append('image', payload.photoFile);
   }
 
-  const item = await requestJson<CitizenIssueFeedItem>('/api/issues', {
-    method: 'POST',
-    body: formData,
-  });
+  const raw = await requestJson<CitizenIssueFeedItem | { item: CitizenIssueFeedItem }>(
+    '/api/issues',
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
 
-  return { item, isMock: false };
+  const item = 'item' in raw ? raw.item : raw;
+  return { item: normalizeFeedItem(item) as CitizenIssueFeedItem, isMock: false };
 }

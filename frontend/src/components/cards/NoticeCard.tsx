@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { OfficialNoticeFeedItem } from '../../types/wardwise';
 
 interface NoticeCardProps {
@@ -6,11 +6,20 @@ interface NoticeCardProps {
 }
 
 export function NoticeCard({ item }: NoticeCardProps) {
+  const navigate = useNavigate();
   const { extraction } = item;
   const title = extraction.title || extraction.projectName || 'Untitled Public Notice';
+  const detailPath = `/notices/${encodeURIComponent(item.id)}`;
+
+  const handleCardClick = () => {
+    navigate(detailPath, { state: { notice: item } });
+  };
 
   return (
-    <article className="ww-card ww-card-notice">
+    <article
+      className="ww-card ww-card-notice ww-card-interactive"
+      onClick={handleCardClick}
+    >
       <div className="ww-badge-row">
         <span className="ww-badge ww-badge-navy">Official Source Notice</span>
         <span className="ww-badge ww-badge-teal">
@@ -22,7 +31,11 @@ export function NoticeCard({ item }: NoticeCardProps) {
       </div>
 
       <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.15rem', color: 'var(--navy-900)' }}>
-        <Link to={`/notices/${encodeURIComponent(item.id)}`} state={{ notice: item }}>
+        <Link
+          to={detailPath}
+          state={{ notice: item }}
+          onClick={(e) => e.stopPropagation()}
+        >
           {title}
         </Link>
       </h3>
@@ -71,17 +84,23 @@ export function NoticeCard({ item }: NoticeCardProps) {
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
           {item.sourceUrl ? (
-            <a href={item.sourceUrl} target="_blank" rel="noreferrer">
+            <a
+              href={item.sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
               Original Source Document
             </a>
           ) : (
             <span style={{ color: 'var(--text-muted)' }}>No external URL provided</span>
           )}
           <Link
-            to={`/notices/${encodeURIComponent(item.id)}`}
+            to={detailPath}
             state={{ notice: item }}
             className="ww-btn ww-btn-primary ww-btn-sm"
             style={{ textDecoration: 'none' }}
+            onClick={(e) => e.stopPropagation()}
           >
             View Details & Ask AI
           </Link>

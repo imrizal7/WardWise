@@ -15,6 +15,7 @@ export function NoticeImportPage() {
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [analysisMock, setAnalysisMock] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [publishedNotice, setPublishedNotice] = useState<OfficialNoticeFeedItem | null>(null);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -45,6 +46,7 @@ export function NoticeImportPage() {
       setExtraction(res.data.extraction);
       setKeyPointsText(res.data.extraction.keyPoints.join('\n'));
       setAnalysisMock(res.isMock);
+      setReviewConfirmed(false);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : 'Failed to analyze the notice PDF.'
@@ -75,8 +77,13 @@ export function NoticeImportPage() {
       setError('Please provide at least a Notice Title or Project Name before publishing.');
       return;
     }
-    if (!sourceUrl.trim()) {
-      setError('Please enter the Original Source URL so citizens can verify the document.');
+    const trimmedUrl = sourceUrl.trim();
+    if (!trimmedUrl || !/^https?:\/\/.+/i.test(trimmedUrl)) {
+      setError('Please enter a valid Original Source URL starting with http:// or https://.');
+      return;
+    }
+    if (!reviewConfirmed) {
+      setError('Please confirm that you have reviewed the extracted fields before publishing.');
       return;
     }
 
@@ -477,19 +484,65 @@ export function NoticeImportPage() {
             />
           </div>
 
+          <div className="ww-field">
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.55rem',
+                cursor: 'pointer',
+                fontSize: '0.92rem',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={reviewConfirmed}
+                onChange={(e) => setReviewConfirmed(e.target.checked)}
+                disabled={publishing}
+                style={{ marginTop: '0.2rem' }}
+              />
+              <span>
+                I have reviewed these extracted fields against the original PDF and verified the
+                source URL.
+              </span>
+            </label>
+          </div>
+
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-            <button type="submit" className="ww-btn ww-btn-teal" disabled={publishing}>
+            <button
+              type="submit"
+              className="ww-btn ww-btn-teal"
+              disabled={publishing || !reviewConfirmed}
+            >
               {publishing ? 'Publishing...' : 'Publish After Review'}
             </button>
             {publishedNotice ? (
-              <Link
-                to={`/notices/${encodeURIComponent(publishedNotice.id)}`}
-                state={{ notice: publishedNotice }}
-                className="ww-btn ww-btn-secondary"
-                style={{ textDecoration: 'none' }}
-              >
-                Open Published Notice
-              </Link>
+              <>
+                <Link
+                  to={`/notices/${encodeURIComponent(publishedNotice.id)}`}
+                  state={{ notice: publishedNotice }}
+                  className="ww-btn ww-btn-secondary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Open Published Notice
+                </Link>
+                <button
+                  type="button"
+                  className="ww-btn ww-btn-secondary"
+                  onClick={() => {
+                    setSelectedFile(null);
+                    setSourceUrl('');
+                    setDraftId(undefined);
+                    setExtraction(null);
+                    setKeyPointsText('');
+                    setReviewConfirmed(false);
+                    setPublishedNotice(null);
+                    setError(null);
+                  }}
+                >
+                  Import Another Notice
+                </button>
+              </>
             ) : null}
           </div>
         </form>

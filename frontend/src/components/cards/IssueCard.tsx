@@ -2,14 +2,29 @@ import { ISSUE_CATEGORY_LABELS, type CitizenIssueFeedItem } from '../../types/wa
 
 interface IssueCardProps {
   item: CitizenIssueFeedItem;
+  onSelect?: (issue: CitizenIssueFeedItem) => void;
 }
 
-export function IssueCard({ item }: IssueCardProps) {
+export function IssueCard({ item, onSelect }: IssueCardProps) {
   const categoryLabel = ISSUE_CATEGORY_LABELS[item.category] || item.category;
   const reportedDate = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : 'Recent';
 
   return (
-    <article className="ww-card ww-card-issue">
+    <article
+      className={`ww-card ww-card-issue${onSelect ? ' ww-card-interactive' : ''}`}
+      onClick={onSelect ? () => onSelect(item) : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onKeyDown={
+        onSelect
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect(item);
+              }
+            }
+          : undefined
+      }
+    >
       <div className="ww-badge-row">
         <span className="ww-badge ww-badge-teal">Citizen-Submitted Report</span>
         <span className="ww-badge ww-badge-amber">Status: {item.status || 'awaiting_review'}</span>
@@ -49,6 +64,29 @@ export function IssueCard({ item }: IssueCardProps) {
           />
         ) : null}
       </div>
+
+      {onSelect ? (
+        <div
+          style={{
+            marginTop: '0.75rem',
+            paddingTop: '0.6rem',
+            borderTop: '1px solid var(--border-color)',
+            display: 'flex',
+            justifyContent: 'flex-end',
+          }}
+        >
+          <button
+            type="button"
+            className="ww-btn ww-btn-secondary ww-btn-sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(item);
+            }}
+          >
+            View Report Details
+          </button>
+        </div>
+      ) : null}
     </article>
   );
 }
