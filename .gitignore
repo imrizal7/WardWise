@@ -1,6 +1,8 @@
+
 # Environment & Secrets
 .env
-.env.local
+.env.*
+!.env.example
 *.json
 !**/package.json
 !**/tsconfig*.json
@@ -9,9 +11,9 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
 .venv/
 venv/
-.pytest_cache/
 
 # Local Data & Uploads
 backend/data/
@@ -23,7 +25,10 @@ data/
 frontend/node_modules/
 frontend/dist/
 
-# OS / IDE
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
 .DS_Store
 Thumbs.db
-.vscode/
