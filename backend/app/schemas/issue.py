@@ -33,6 +33,10 @@ class IssueAnalysisResponse(BaseModel):
     confidence: IssueConfidence = IssueConfidence.MEDIUM
     caveats: List[str] = Field(default_factory=list)
     imageRef: Optional[str] = None
+    observations: List[str] = Field(default_factory=list)
+    possibleImpact: Optional[str] = None
+    complaintDraftEn: Optional[str] = None
+    complaintDraftNe: Optional[str] = None
 
 
 class IssueCreateRequest(BaseModel):

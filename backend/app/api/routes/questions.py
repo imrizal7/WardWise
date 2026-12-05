@@ -5,10 +5,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.repositories.database import WardWiseRepository, get_repository
 from app.schemas.question import NoticeAskRequest, NoticeAskResponse
 from app.services.ai_client import (
+    AIServiceBadRequestError,
     AIServiceExecutionError,
+    AIServiceRateLimitError,
     AIServiceUnavailableError,
     GeminiServiceBridge,
     get_ai_bridge,
+    raise_ai_http_exception,
 )
 
 router = APIRouter(prefix="/notices", tags=["questions"])
@@ -44,16 +47,13 @@ async def ask_notice_question_endpoint(
         answer, cannot_answer, evidence = await ai.answer_notice_question(
             document["fullText"], payload.question.strip()
         )
-    except AIServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
-    except AIServiceExecutionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
+    except (
+        AIServiceUnavailableError,
+        AIServiceRateLimitError,
+        AIServiceBadRequestError,
+        AIServiceExecutionError,
+    ) as exc:
+        raise_ai_http_exception(exc)
 
     repo.save_notice_question(
         notice_id=notice_id,

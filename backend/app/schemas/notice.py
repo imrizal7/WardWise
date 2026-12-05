@@ -6,10 +6,21 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class SourcePage(BaseModel):
-    """Extracted text for a single PDF page."""
+    """Extracted text for a single PDF or notice page."""
 
     page: int = Field(..., ge=1)
     text: str
+
+
+class NoticeFileExtraction(BaseModel):
+    """Normalized file extraction result from extractNoticeFromFile."""
+
+    extractedText: str
+    pageCount: int = Field(..., ge=1)
+    pages: List[SourcePage] = Field(default_factory=list)
+    extractionMethod: str = "pypdf"
+    detectedLanguages: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
 
 
 class NoticeExtraction(BaseModel):
@@ -38,10 +49,15 @@ class NoticeAnalyzeResponse(BaseModel):
     draftId: str
     documentId: str
     fileName: str
+    mimeType: str = "application/pdf"
     pageCount: int
     sourceUrl: Optional[str] = None
     language: str = "en"
     status: str = "draft_for_review"
+    extractionMethod: Optional[str] = None
+    detectedLanguages: List[str] = Field(default_factory=list)
+    extractionWarnings: List[str] = Field(default_factory=list)
+    pages: List[SourcePage] = Field(default_factory=list)
     extraction: NoticeExtraction
 
 

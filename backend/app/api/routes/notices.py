@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from app.core.config import Settings, get_settings
 from app.core.security import (
     require_demo_admin,
+    validate_notice_upload,
     validate_optional_source_url,
-    validate_pdf_upload,
 )
 from app.repositories.database import WardWiseRepository, get_repository
 from app.schemas.notice import (
@@ -18,12 +18,14 @@ from app.schemas.notice import (
     NoticeRecord,
 )
 from app.services.ai_client import (
+    AIServiceBadRequestError,
     AIServiceExecutionError,
+    AIServiceRateLimitError,
     AIServiceUnavailableError,
     GeminiServiceBridge,
     get_ai_bridge,
+    raise_ai_http_exception,
 )
-from app.services.documents.pdf_parser import DocumentProcessingError, extract_pdf_text
 
 router = APIRouter(prefix="/notices", tags=["notices"])
 
@@ -31,7 +33,7 @@ router = APIRouter(prefix="/notices", tags=["notices"])
 @router.post(
     "/analyze",
     response_model=NoticeAnalyzeResponse,
-    summary="Upload a notice PDF and extract structured draft fields for admin review",
+    summary="Upload a notice PDF or image, extract text, and analyze structured draft fields",
 )
 async def analyze_notice_endpoint(
     file: UploadFile = File(...),
@@ -41,57 +43,60 @@ async def analyze_notice_endpoint(
     repo: WardWiseRepository = Depends(get_repository),
     ai: GeminiServiceBridge = Depends(get_ai_bridge),
 ) -> NoticeAnalyzeResponse:
-    """Extract text from a PDF and run Member 2's analyzeNotice() without publishing."""
+    """Extract text via extractNoticeFromFile() and analyze via analyzeNotice() without publishing."""
     cleaned_source_url = validate_optional_source_url(sourceUrl)
-    pdf_bytes = await file.read()
-    safe_name = validate_pdf_upload(
+    file_bytes = await file.read()
+    safe_name, resolved_mime = validate_notice_upload(
         filename=file.filename,
         content_type=file.content_type,
-        data=pdf_bytes,
+        data=file_bytes,
         max_bytes=settings.max_pdf_bytes,
     )
 
     try:
-        extracted = extract_pdf_text(pdf_bytes)
-    except DocumentProcessingError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-
-    try:
-        extraction = await ai.analyze_notice(extracted.formatted_text, language)
-    except AIServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
-    except AIServiceExecutionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
+        extracted = await ai.extract_notice_from_file(
+            file_bytes,
+            resolved_mime,
+            filename=safe_name,
+        )
+        extraction = await ai.analyze_notice(extracted.extractedText, language)
+    except (
+        AIServiceUnavailableError,
+        AIServiceRateLimitError,
+        AIServiceBadRequestError,
+        AIServiceExecutionError,
+    ) as exc:
+        raise_ai_http_exception(exc)
 
     if not extraction.sourcePages:
-        extraction.sourcePages = [p.page for p in extracted.pages if p.text]
+        extraction.sourcePages = [p.page for p in extracted.pages if p.text.strip()]
 
-    document_id = repo.save_pdf_document(
+    document_id = repo.save_notice_document(
         file_name=safe_name,
-        pdf_bytes=pdf_bytes,
-        page_count=extracted.page_count,
+        file_bytes=file_bytes,
+        page_count=extracted.pageCount,
         pages=extracted.pages,
-        full_text=extracted.formatted_text,
+        full_text=extracted.extractedText,
         source_url=cleaned_source_url,
+        mime_type=resolved_mime,
+        extraction_method=extracted.extractionMethod,
+        detected_languages=extracted.detectedLanguages,
+        extraction_warnings=extracted.warnings,
     )
 
     return NoticeAnalyzeResponse(
         draftId=document_id,
         documentId=document_id,
         fileName=safe_name,
-        pageCount=extracted.page_count,
+        mimeType=resolved_mime,
+        pageCount=extracted.pageCount,
         sourceUrl=cleaned_source_url,
         language=language,
         status="draft_for_review",
+        extractionMethod=extracted.extractionMethod,
+        detectedLanguages=extracted.detectedLanguages,
+        extractionWarnings=extracted.warnings,
+        pages=extracted.pages,
         extraction=extraction,
     )
 

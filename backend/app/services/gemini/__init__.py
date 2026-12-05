@@ -20,6 +20,12 @@ from .notice_analysis import (
     analyze_notice,
     extract_text_from_pdf,
 )
+from .notice_extraction import (
+    ExtractedNoticePage,
+    NoticeFileExtractionResult,
+    extractNoticeFromFile,
+    extract_notice_from_file,
+)
 from .notice_qa import (
     NoticeEvidence,
     NoticeQADetailedResult,
@@ -29,6 +35,7 @@ from .notice_qa import (
 )
 
 __all__ = [
+    "ExtractedNoticePage",
     "GeminiConfigurationError",
     "GeminiRateLimitError",
     "GeminiResponseError",
@@ -37,6 +44,7 @@ __all__ = [
     "IssueClassificationResult",
     "NoticeAnalysisResult",
     "NoticeEvidence",
+    "NoticeFileExtractionResult",
     "NoticeQADetailedResult",
     "NoticeQAResult",
     "PDFProcessingError",
@@ -47,5 +55,7 @@ __all__ = [
     "classifyIssue",
     "classify_issue",
     "create_gemini_client",
+    "extractNoticeFromFile",
+    "extract_notice_from_file",
     "extract_text_from_pdf",
 ]

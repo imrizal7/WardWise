@@ -38,9 +38,9 @@ class Settings(BaseSettings):
     DATABASE_PATH: str = str(BACKEND_DIR / "data" / "wardwise.db")
     UPLOAD_DIR: str = str(BACKEND_DIR / "data" / "uploads")
 
-    # Upload limits
-    MAX_PDF_SIZE_MB: int = 10
-    MAX_IMAGE_SIZE_MB: int = 5
+    # Upload limits (20 MB default per notice/image integration spec)
+    MAX_PDF_SIZE_MB: int = 20
+    MAX_IMAGE_SIZE_MB: int = 20
 
     # Demo-only admin token (NOT a verified government credential)
     DEMO_ADMIN_TOKEN: str = "wardwise-demo-admin-token"

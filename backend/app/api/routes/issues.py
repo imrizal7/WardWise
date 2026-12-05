@@ -1,5 +1,6 @@
 """Citizen issue analysis and reporting endpoints."""
 
+import inspect
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
@@ -7,7 +8,7 @@ from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.config import Settings, get_settings
-from app.core.security import validate_image_upload
+from app.core.security import detect_image_mime_type, validate_image_upload
 from app.repositories.database import WardWiseRepository, get_repository
 from app.schemas.issue import (
     IssueAnalysisResponse,
@@ -16,10 +17,13 @@ from app.schemas.issue import (
     IssueCreateResponse,
 )
 from app.services.ai_client import (
+    AIServiceBadRequestError,
     AIServiceExecutionError,
+    AIServiceRateLimitError,
     AIServiceUnavailableError,
     GeminiServiceBridge,
     get_ai_bridge,
+    raise_ai_http_exception,
 )
 
 router = APIRouter(prefix="/issues", tags=["issues"])
@@ -31,6 +35,16 @@ def _parse_bool(value: object) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"true", "1", "yes", "on"}
     return False
+
+
+def _accepts_mime_type(fn: object) -> bool:
+    try:
+        sig = inspect.signature(fn)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return "mime_type" in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
 
 
 @router.post(
@@ -55,6 +69,7 @@ async def analyze_issue_endpoint(
         )
 
     image_bytes: Optional[bytes] = None
+    image_mime_type: Optional[str] = None
     image_ref: Optional[str] = None
 
     if image is not None and image.filename:
@@ -65,6 +80,11 @@ async def analyze_issue_endpoint(
             data=image_bytes,
             max_bytes=settings.max_image_bytes,
         )
+        image_mime_type = detect_image_mime_type(
+            image_bytes,
+            filename=safe_name,
+            content_type=image.content_type,
+        )
         image_ref = repo.save_issue_image(safe_name, image_bytes)
 
     classifier_input = cleaned_description
@@ -72,17 +92,21 @@ async def analyze_issue_endpoint(
         classifier_input = f"{cleaned_description}\nUser-provided location: {location.strip()}"
 
     try:
-        analysis = await ai.classify_issue(classifier_input, image_bytes)
-    except AIServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
-    except AIServiceExecutionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
+        if image_mime_type is not None and _accepts_mime_type(ai.classify_issue):
+            analysis = await ai.classify_issue(
+                classifier_input,
+                image_bytes,
+                mime_type=image_mime_type,
+            )
+        else:
+            analysis = await ai.classify_issue(classifier_input, image_bytes)
+    except (
+        AIServiceUnavailableError,
+        AIServiceRateLimitError,
+        AIServiceBadRequestError,
+        AIServiceExecutionError,
+    ) as exc:
+        raise_ai_http_exception(exc)
 
     analysis.imageRef = image_ref
     return analysis

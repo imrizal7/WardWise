@@ -24,6 +24,17 @@ ALLOWED_IMAGE_CONTENT_TYPES = {
     "image/webp",
 }
 
+ALLOWED_NOTICE_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_NOTICE_CONTENT_TYPES = ALLOWED_PDF_CONTENT_TYPES | ALLOWED_IMAGE_CONTENT_TYPES
+
+_EXT_TO_MIME = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -94,15 +105,94 @@ def validate_pdf_upload(
     return safe_name
 
 
+def _detect_image_mime_from_bytes(data: bytes) -> Optional[str]:
+    """Detect canonical image MIME type from magic bytes."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def _has_valid_image_signature(data: bytes) -> bool:
     """Check JPEG, PNG, or WebP magic bytes."""
-    if data.startswith(b"\xff\xd8\xff"):
-        return True
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return True
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return True
-    return False
+    return _detect_image_mime_from_bytes(data) is not None
+
+
+def detect_image_mime_type(
+    data: bytes,
+    filename: Optional[str] = None,
+    content_type: Optional[str] = None,
+) -> str:
+    """Return canonical image MIME type from bytes, falling back to extension/header."""
+    detected = _detect_image_mime_from_bytes(data)
+    if detected:
+        return detected
+    if filename:
+        ext = Path(filename).suffix.lower()
+        if ext in _EXT_TO_MIME and _EXT_TO_MIME[ext].startswith("image/"):
+            return _EXT_TO_MIME[ext]
+    if content_type:
+        cleaned = content_type.split(";")[0].strip().lower()
+        if cleaned == "image/jpg":
+            return "image/jpeg"
+        if cleaned in ALLOWED_IMAGE_CONTENT_TYPES:
+            return cleaned
+    return "image/jpeg"
+
+
+def validate_notice_upload(
+    filename: Optional[str],
+    content_type: Optional[str],
+    data: bytes,
+    max_bytes: int,
+) -> tuple[str, str]:
+    """Validate uploaded PDF or image notice file and return (safe_name, canonical_mime_type)."""
+    safe_name = sanitize_filename(filename, default_name="notice.pdf")
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_NOTICE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported notice file format. Allowed formats: PDF, JPG, JPEG, PNG, WEBP.",
+        )
+
+    cleaned_ct = content_type.split(";")[0].strip().lower() if content_type else None
+    if cleaned_ct and cleaned_ct not in ALLOWED_NOTICE_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported content type '{content_type}'. Allowed: PDF, JPEG, PNG, WEBP.",
+        )
+
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded notice file is empty.",
+        )
+
+    if len(data) > max_bytes:
+        max_mb = max_bytes // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Uploaded file exceeds the maximum allowed size of {max_mb} MB.",
+        )
+
+    if ext == ".pdf":
+        if not data.lstrip()[:5].startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid PDF file signature. Please upload a valid PDF document.",
+            )
+        return safe_name, "application/pdf"
+
+    detected_mime = _detect_image_mime_from_bytes(data)
+    if not detected_mime:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image file content. Please upload a valid JPG, PNG, or WEBP image.",
+        )
+    return safe_name, detected_mime
 
 
 def validate_image_upload(

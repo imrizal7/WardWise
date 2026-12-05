@@ -16,14 +16,16 @@ from app.core.config import Settings, get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.repositories.database import WardWiseRepository, get_repository  # noqa: E402
 from app.schemas.issue import IssueAnalysisResponse, IssueCategory, IssueConfidence  # noqa: E402
-from app.schemas.notice import NoticeExtraction  # noqa: E402
+from app.schemas.notice import NoticeExtraction, NoticeFileExtraction, SourcePage  # noqa: E402
 from app.schemas.question import NoticeEvidence  # noqa: E402
 from app.services.ai_client import (  # noqa: E402
+    AIServiceBadRequestError,
     AIServiceExecutionError,
     AIServiceUnavailableError,
     GeminiServiceBridge,
     get_ai_bridge,
 )
+from app.services.documents.pdf_parser import DocumentProcessingError, extract_pdf_text  # noqa: E402
 
 
 def _build_pdf_bytes(pages_text: list[str]) -> bytes:
@@ -90,6 +92,38 @@ class FakeGeminiBridge(GeminiServiceBridge):
         self.last_notice_text: Optional[str] = None
         self.last_qa_context: Optional[str] = None
         self.last_image_bytes: Optional[bytes] = None
+
+    async def extract_notice_from_file(
+        self,
+        file_bytes: bytes,
+        mime_type: str,
+        filename: Optional[str] = None,
+    ) -> NoticeFileExtraction:
+        if self.mode == "unavailable":
+            raise AIServiceUnavailableError("Gemini service not configured")
+        if self.mode == "error":
+            raise AIServiceExecutionError("Upstream Gemini failure")
+        if mime_type == "application/pdf":
+            try:
+                parsed = extract_pdf_text(file_bytes)
+            except DocumentProcessingError as exc:
+                raise AIServiceBadRequestError(str(exc)) from exc
+            return NoticeFileExtraction(
+                extractedText=parsed.formatted_text,
+                pageCount=parsed.page_count,
+                pages=parsed.pages,
+                extractionMethod="pypdf",
+                detectedLanguages=["en"],
+                warnings=[],
+            )
+        return NoticeFileExtraction(
+            extractedText="[Page 1]\nExtracted image notice text.",
+            pageCount=1,
+            pages=[SourcePage(page=1, text="Extracted image notice text.")],
+            extractionMethod="gemini_vision",
+            detectedLanguages=["en"],
+            warnings=[],
+        )
 
     async def analyze_notice(self, document_text: str, language: str = "en") -> NoticeExtraction:
         self.last_notice_text = document_text

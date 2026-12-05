@@ -43,11 +43,15 @@ class WardWiseRepository:
                 CREATE TABLE IF NOT EXISTS documents (
                     id TEXT PRIMARY KEY,
                     file_name TEXT NOT NULL,
+                    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
                     storage_path TEXT NOT NULL,
                     source_url TEXT,
                     page_count INTEGER NOT NULL,
                     pages_json TEXT NOT NULL,
                     full_text TEXT NOT NULL,
+                    extraction_method TEXT NOT NULL DEFAULT 'pypdf',
+                    detected_languages_json TEXT NOT NULL DEFAULT '[]',
+                    extraction_warnings_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 );
 
@@ -122,6 +126,72 @@ class WardWiseRepository:
                 );
                 """
             )
+            self._ensure_document_columns()
+
+    def _ensure_document_columns(self) -> None:
+        """Migrate existing documents table to include extraction metadata columns."""
+        existing = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(documents)").fetchall()
+        }
+        migrations = {
+            "mime_type": "TEXT NOT NULL DEFAULT 'application/pdf'",
+            "extraction_method": "TEXT NOT NULL DEFAULT 'pypdf'",
+            "detected_languages_json": "TEXT NOT NULL DEFAULT '[]'",
+            "extraction_warnings_json": "TEXT NOT NULL DEFAULT '[]'",
+        }
+        for col, col_def in migrations.items():
+            if col not in existing:
+                self.conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {col_def}")
+
+    def save_notice_document(
+        self,
+        file_name: str,
+        file_bytes: bytes,
+        page_count: int,
+        pages: List[SourcePage],
+        full_text: str,
+        source_url: Optional[str] = None,
+        mime_type: str = "application/pdf",
+        extraction_method: str = "pypdf",
+        detected_languages: Optional[List[str]] = None,
+        extraction_warnings: Optional[List[str]] = None,
+    ) -> str:
+        """Persist uploaded notice bytes, extracted page text, and extraction metadata."""
+        doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+        storage_path = self.pdf_dir / f"{doc_id}_{file_name}"
+        storage_path.write_bytes(file_bytes)
+
+        pages_json = json.dumps([p.model_dump() for p in pages], ensure_ascii=False)
+        languages_json = json.dumps(detected_languages or [], ensure_ascii=False)
+        warnings_json = json.dumps(extraction_warnings or [], ensure_ascii=False)
+        created_at = utc_now_iso()
+
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO documents (
+                    id, file_name, mime_type, storage_path, source_url, page_count,
+                    pages_json, full_text, extraction_method,
+                    detected_languages_json, extraction_warnings_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    doc_id,
+                    file_name,
+                    mime_type,
+                    str(storage_path),
+                    source_url,
+                    page_count,
+                    pages_json,
+                    full_text,
+                    extraction_method,
+                    languages_json,
+                    warnings_json,
+                    created_at,
+                ),
+            )
+        return doc_id
 
     def save_pdf_document(
         self,
@@ -132,34 +202,19 @@ class WardWiseRepository:
         full_text: str,
         source_url: Optional[str] = None,
     ) -> str:
-        """Persist uploaded PDF bytes and extracted page text; return documentId."""
-        doc_id = f"doc_{uuid.uuid4().hex[:12]}"
-        storage_path = self.pdf_dir / f"{doc_id}_{file_name}"
-        storage_path.write_bytes(pdf_bytes)
-
-        pages_json = json.dumps([p.model_dump() for p in pages], ensure_ascii=False)
-        created_at = utc_now_iso()
-
-        with self.conn:
-            self.conn.execute(
-                """
-                INSERT INTO documents (
-                    id, file_name, storage_path, source_url, page_count,
-                    pages_json, full_text, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    doc_id,
-                    file_name,
-                    str(storage_path),
-                    source_url,
-                    page_count,
-                    pages_json,
-                    full_text,
-                    created_at,
-                ),
-            )
-        return doc_id
+        """Backward-compatible wrapper to persist uploaded PDF documents."""
+        return self.save_notice_document(
+            file_name=file_name,
+            file_bytes=pdf_bytes,
+            page_count=page_count,
+            pages=pages,
+            full_text=full_text,
+            source_url=source_url,
+            mime_type="application/pdf",
+            extraction_method="pypdf",
+            detected_languages=[],
+            extraction_warnings=[],
+        )
 
     def get_document(self, document_id: str) -> Optional[Dict[str, Any]]:
         """Fetch stored document metadata and extracted text by ID."""
@@ -171,11 +226,15 @@ class WardWiseRepository:
         return {
             "id": row["id"],
             "fileName": row["file_name"],
+            "mimeType": row["mime_type"],
             "storagePath": row["storage_path"],
             "sourceUrl": row["source_url"],
             "pageCount": row["page_count"],
             "pages": json.loads(row["pages_json"]),
             "fullText": row["full_text"],
+            "extractionMethod": row["extraction_method"],
+            "detectedLanguages": json.loads(row["detected_languages_json"]),
+            "extractionWarnings": json.loads(row["extraction_warnings_json"]),
             "createdAt": row["created_at"],
         }
 
