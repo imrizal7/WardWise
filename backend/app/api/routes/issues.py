@@ -1,0 +1,181 @@
+"""Citizen issue analysis and reporting endpoints."""
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from pydantic import ValidationError
+from starlette.datastructures import UploadFile as StarletteUploadFile
+
+from app.core.config import Settings, get_settings
+from app.core.security import validate_image_upload
+from app.repositories.database import WardWiseRepository, get_repository
+from app.schemas.issue import (
+    IssueAnalysisResponse,
+    IssueCategory,
+    IssueCreateRequest,
+    IssueCreateResponse,
+)
+from app.services.ai_client import (
+    AIServiceExecutionError,
+    AIServiceUnavailableError,
+    GeminiServiceBridge,
+    get_ai_bridge,
+)
+
+router = APIRouter(prefix="/issues", tags=["issues"])
+
+
+def _parse_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes", "on"}
+    return False
+
+
+@router.post(
+    "/analyze",
+    response_model=IssueAnalysisResponse,
+    summary="Analyze citizen issue description and optional photo without creating a report",
+)
+async def analyze_issue_endpoint(
+    description: str = Form(..., min_length=5, max_length=2000),
+    location: Optional[str] = Form(default=None, max_length=300),
+    image: Optional[UploadFile] = File(default=None),
+    settings: Settings = Depends(get_settings),
+    repo: WardWiseRepository = Depends(get_repository),
+    ai: GeminiServiceBridge = Depends(get_ai_bridge),
+) -> IssueAnalysisResponse:
+    """Validate optional photo, store it in restricted storage, and call classifyIssue()."""
+    cleaned_description = description.strip()
+    if len(cleaned_description) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Issue description must be at least 5 characters long.",
+        )
+
+    image_bytes: Optional[bytes] = None
+    image_ref: Optional[str] = None
+
+    if image is not None and image.filename:
+        image_bytes = await image.read()
+        safe_name = validate_image_upload(
+            filename=image.filename,
+            content_type=image.content_type,
+            data=image_bytes,
+            max_bytes=settings.max_image_bytes,
+        )
+        image_ref = repo.save_issue_image(safe_name, image_bytes)
+
+    classifier_input = cleaned_description
+    if location and location.strip():
+        classifier_input = f"{cleaned_description}\nUser-provided location: {location.strip()}"
+
+    try:
+        analysis = await ai.classify_issue(classifier_input, image_bytes)
+    except AIServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except AIServiceExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    analysis.imageRef = image_ref
+    return analysis
+
+
+@router.post(
+    "",
+    response_model=IssueCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save a citizen-confirmed issue report with status awaiting_review",
+)
+async def create_issue_endpoint(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    repo: WardWiseRepository = Depends(get_repository),
+) -> IssueCreateResponse:
+    """
+    Persist citizen-confirmed report details and create a linked feed post.
+
+    Supports both Member 1's multipart/form-data contract:
+      description, location, category, confirmedByCitizen, ward?, aiSummary?, image?
+    and application/json IssueCreateRequest payloads.
+    """
+    content_type = request.headers.get("content-type", "").lower()
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        description = str(form.get("description") or "").strip()
+        location = str(form.get("location") or "").strip() or None
+        raw_category = str(form.get("category") or "").strip()
+        confirmed_raw = form.get("confirmedByCitizen")
+        if confirmed_raw is None:
+            confirmed_raw = form.get("citizenConfirmed")
+        confirmed = _parse_bool(confirmed_raw)
+        ward = str(form.get("ward") or "").strip() or None
+        ai_summary = str(form.get("aiSummary") or form.get("summary") or "").strip() or None
+        image_ref = str(form.get("imageRef") or "").strip() or None
+
+        uploaded = form.get("image")
+        if isinstance(uploaded, (UploadFile, StarletteUploadFile)) and uploaded.filename:
+            image_bytes = await uploaded.read()
+            safe_name = validate_image_upload(
+                filename=uploaded.filename,
+                content_type=uploaded.content_type,
+                data=image_bytes,
+                max_bytes=settings.max_image_bytes,
+            )
+            image_ref = repo.save_issue_image(safe_name, image_bytes)
+
+        try:
+            category = IssueCategory(raw_category)
+        except ValueError as exc:
+            allowed = ", ".join(c.value for c in IssueCategory)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid category '{raw_category}'. Allowed values: {allowed}.",
+            ) from exc
+
+        try:
+            payload = IssueCreateRequest(
+                description=description,
+                category=category,
+                summary=ai_summary,
+                ward=ward,
+                locationText=location,
+                imageRef=image_ref,
+                citizenConfirmed=confirmed,
+            )
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=exc.errors(),
+            ) from exc
+    else:
+        try:
+            body = await request.json()
+            payload = IssueCreateRequest.model_validate(body)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=exc.errors(),
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid JSON request body.",
+            ) from exc
+
+    if not payload.citizenConfirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Issue report must be explicitly confirmed by the citizen before saving.",
+        )
+
+    report, feed_post_id, feed_item = repo.create_issue_report(payload)
+    return IssueCreateResponse(item=feed_item, report=report, feedPostId=feed_post_id)
