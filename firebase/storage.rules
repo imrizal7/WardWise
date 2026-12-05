@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Citizen issue photos are restricted: no public read or direct client write
+    match /issues/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Official notice PDFs uploaded through backend
+    match /notices/{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
