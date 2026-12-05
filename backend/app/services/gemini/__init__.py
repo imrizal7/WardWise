@@ -7,7 +7,12 @@ from .gemini_service import (
     GeminiServiceError,
     create_gemini_client,
 )
-from .issue_classification import IssueClassificationResult, classifyIssue, classify_issue
+from .issue_classification import (
+    IssueClassificationDetailedResult,
+    IssueClassificationResult,
+    classifyIssue,
+    classify_issue,
+)
 from .notice_analysis import (
     NoticeAnalysisResult,
     PDFProcessingError,
@@ -17,6 +22,7 @@ from .notice_analysis import (
 )
 from .notice_qa import (
     NoticeEvidence,
+    NoticeQADetailedResult,
     NoticeQAResult,
     answerNoticeQuestion,
     answer_notice_question,
@@ -27,9 +33,11 @@ __all__ = [
     "GeminiRateLimitError",
     "GeminiResponseError",
     "GeminiServiceError",
+    "IssueClassificationDetailedResult",
     "IssueClassificationResult",
     "NoticeAnalysisResult",
     "NoticeEvidence",
+    "NoticeQADetailedResult",
     "NoticeQAResult",
     "PDFProcessingError",
     "analyzeNotice",
