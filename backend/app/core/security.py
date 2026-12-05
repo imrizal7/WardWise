@@ -241,16 +241,16 @@ def validate_image_upload(
 def require_demo_admin(
     x_demo_admin_token: Optional[str] = Header(default=None, alias="X-Demo-Admin-Token"),
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
-    x_admin_role: Optional[str] = Header(default=None, alias="X-Admin-Role"),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """
     Demo-only admin authorization guard.
 
-    Accepts either:
-    - X-Demo-Admin-Token / Authorization: Bearer <token> matching DEMO_ADMIN_TOKEN
-    - X-Admin-Role: demo-admin (prototype frontend header)
+    Requires a valid token via:
+    - X-Demo-Admin-Token: <DEMO_ADMIN_TOKEN>
+    - Authorization: Bearer <DEMO_ADMIN_TOKEN>
 
+    Never trusts client-supplied role headers without token verification.
     NOTE: This is a prototype demo-admin check and NOT a verified government account.
     """
     expected = settings.DEMO_ADMIN_TOKEN
@@ -258,28 +258,22 @@ def require_demo_admin(
     if not provided and authorization and authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip()
 
-    if provided:
-        if not expected:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Demo admin authorization is not configured on the server.",
-            )
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid demo admin credentials.",
-            )
-    elif x_admin_role and x_admin_role.strip().lower() == "demo-admin":
-        pass
-    elif x_admin_role:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Unsupported X-Admin-Role. Expected 'demo-admin'.",
-        )
-    else:
+    if not provided:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Demo admin authorization required. Provide X-Admin-Role: demo-admin or X-Demo-Admin-Token.",
+            detail="Demo admin authorization required. Provide X-Demo-Admin-Token or Authorization: Bearer <token>.",
+        )
+
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo admin authorization is not configured on the server.",
+        )
+
+    if not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid demo admin credentials.",
         )
 
     return {

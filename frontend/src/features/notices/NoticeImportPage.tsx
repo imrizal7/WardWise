@@ -1,14 +1,20 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { StatusBanner } from '../../components/common/StatusBanner';
-import { analyzeNotice, ApiError, publishNotice } from '../../services/api';
+import { analyzeNotice, ApiError, isMockModeEnabled, publishNotice } from '../../services/api';
 import type { NoticeExtraction, OfficialNoticeFeedItem } from '../../types/wardwise';
 
 export function NoticeImportPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
+  const [adminToken, setAdminToken] = useState('');
   const [draftId, setDraftId] = useState<string | undefined>(undefined);
   const [extraction, setExtraction] = useState<NoticeExtraction | null>(null);
+  const [extractionMeta, setExtractionMeta] = useState<{
+    method?: string | null;
+    languages?: string[];
+    warnings?: string[];
+  }>({});
   const [keyPointsText, setKeyPointsText] = useState('');
 
   const [analyzing, setAnalyzing] = useState(false);
@@ -22,8 +28,16 @@ export function NoticeImportPage() {
     setError(null);
     setPublishedNotice(null);
     const file = e.target.files?.[0] || null;
-    if (file && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please select a PDF file (.pdf).');
+    const allowedExt = /\.(pdf|jpg|jpeg|png|webp)$/i;
+    const allowedTypes = new Set([
+      'application/pdf',
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+    ]);
+    if (file && !allowedTypes.has(file.type) && !allowedExt.test(file.name)) {
+      setError('Please select a PDF or image file (.pdf, .jpg, .jpeg, .png, .webp).');
       setSelectedFile(null);
       return;
     }
@@ -32,7 +46,7 @@ export function NoticeImportPage() {
 
   const handleAnalyze = async () => {
     if (!selectedFile) {
-      setError('Please upload a public notice PDF before analyzing.');
+      setError('Please upload a public notice PDF or image before analyzing.');
       return;
     }
 
@@ -41,15 +55,20 @@ export function NoticeImportPage() {
     setPublishedNotice(null);
 
     try {
-      const res = await analyzeNotice(selectedFile, sourceUrl);
+      const res = await analyzeNotice(selectedFile, sourceUrl, 'both');
       setDraftId(res.data.draftId);
       setExtraction(res.data.extraction);
+      setExtractionMeta({
+        method: res.data.extractionMethod,
+        languages: res.data.detectedLanguages,
+        warnings: res.data.extractionWarnings,
+      });
       setKeyPointsText(res.data.extraction.keyPoints.join('\n'));
       setAnalysisMock(res.isMock);
       setReviewConfirmed(false);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : 'Failed to analyze the notice PDF.'
+        err instanceof ApiError ? err.message : 'Failed to analyze the notice file.'
       );
     } finally {
       setAnalyzing(false);
@@ -77,9 +96,17 @@ export function NoticeImportPage() {
       setError('Please provide at least a Notice Title or Project Name before publishing.');
       return;
     }
+    if (!extraction.summaryEn && !extraction.summaryNe) {
+      setError('Please provide an English or Nepali summary before publishing.');
+      return;
+    }
     const trimmedUrl = sourceUrl.trim();
     if (!trimmedUrl || !/^https?:\/\/.+/i.test(trimmedUrl)) {
       setError('Please enter a valid Original Source URL starting with http:// or https://.');
+      return;
+    }
+    if (!isMockModeEnabled() && !adminToken.trim()) {
+      setError('Please enter the Demo Admin Token before publishing to the live backend.');
       return;
     }
     if (!reviewConfirmed) {
@@ -95,16 +122,26 @@ export function NoticeImportPage() {
       .map((line) => line.trim())
       .filter(Boolean);
 
+    const resolvedTitle = extraction.title?.trim() || extraction.projectName?.trim() || null;
+    const resolvedNoticeType = extraction.noticeType?.trim() || 'other';
+    const resolvedSummaryEn = extraction.summaryEn?.trim() || extraction.summaryNe?.trim() || '';
+
     try {
-      const res = await publishNotice({
-        draftId,
-        sourceUrl: sourceUrl.trim(),
-        fileName: selectedFile?.name,
-        extraction: {
-          ...extraction,
-          keyPoints: parsedKeyPoints,
+      const res = await publishNotice(
+        {
+          draftId,
+          sourceUrl: sourceUrl.trim(),
+          fileName: selectedFile?.name,
+          extraction: {
+            ...extraction,
+            title: resolvedTitle,
+            noticeType: resolvedNoticeType,
+            summaryEn: resolvedSummaryEn,
+            keyPoints: parsedKeyPoints,
+          },
         },
-      });
+        adminToken
+      );
       setPublishedNotice(res.item);
     } catch (err) {
       setError(
@@ -148,18 +185,19 @@ export function NoticeImportPage() {
 
       <section className="ww-card">
         <h2 style={{ margin: '0 0 0.85rem', fontSize: '1.1rem', color: 'var(--navy-900)' }}>
-          1. Upload Notice PDF & Source Reference
+          1. Upload Notice (PDF or Image) & Source Reference
         </h2>
 
         <div className="ww-grid-2">
           <div className="ww-field">
             <label htmlFor="notice-pdf" className="ww-label">
-              Public Notice PDF <span style={{ color: 'var(--red-700)' }}>*</span>
+              Public Notice File (PDF, JPG, PNG, WebP){' '}
+              <span style={{ color: 'var(--red-700)' }}>*</span>
             </label>
             <input
               id="notice-pdf"
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
               className="ww-input"
               onChange={handleFileChange}
               disabled={analyzing || publishing}
@@ -244,6 +282,13 @@ export function NoticeImportPage() {
               {analysisMock ? 'Mock Extraction Preview' : 'Gemini Draft Extraction'}
             </span>
           </div>
+
+          {extractionMeta.warnings && extractionMeta.warnings.length > 0 ? (
+            <div className="ww-alert ww-alert-info" style={{ marginBottom: '1rem' }}>
+              <strong>Extraction Notes ({extractionMeta.method || 'auto'}):</strong>{' '}
+              {extractionMeta.warnings.join(' · ')}
+            </div>
+          ) : null}
 
           {extraction.missingFields.length > 0 || extraction.uncertainties.length > 0 ? (
             <div className="ww-alert ww-alert-warning" style={{ marginBottom: '1rem' }}>
@@ -481,6 +526,22 @@ export function NoticeImportPage() {
               rows={4}
               value={keyPointsText}
               onChange={(e) => setKeyPointsText(e.target.value)}
+            />
+          </div>
+
+          <div className="ww-field">
+            <label htmlFor="demo-admin-token" className="ww-label">
+              Demo Admin Token {!isMockModeEnabled() ? <span style={{ color: 'var(--red-700)' }}>*</span> : '(Not required in Mock Mode)'}
+            </label>
+            <input
+              id="demo-admin-token"
+              type="password"
+              className="ww-input"
+              placeholder="Enter backend DEMO_ADMIN_TOKEN to publish"
+              value={adminToken}
+              onChange={(e) => setAdminToken(e.target.value)}
+              disabled={publishing}
+              autoComplete="off"
             />
           </div>
 

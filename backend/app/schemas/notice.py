@@ -101,6 +101,12 @@ class NoticePublishRequest(BaseModel):
         if isinstance(extraction, dict):
             for key, value in extraction.items():
                 normalized.setdefault(key, value)
+        if not str(normalized.get("title") or "").strip() and str(normalized.get("projectName") or "").strip():
+            normalized["title"] = str(normalized["projectName"]).strip()
+        if not str(normalized.get("noticeType") or "").strip():
+            normalized["noticeType"] = "other"
+        if not str(normalized.get("summaryEn") or "").strip() and str(normalized.get("summaryNe") or "").strip():
+            normalized["summaryEn"] = str(normalized["summaryNe"]).strip()
         return normalized
 
 

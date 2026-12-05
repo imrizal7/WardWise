@@ -555,8 +555,8 @@ def test_member1_frontend_adapter_contracts(test_env):
     assert draft_json["sourceUrl"] == "https://example.gov.np/water-tender.pdf"
     assert "extraction" in draft_json
 
-    # 2. Publish accepts { draftId, sourceUrl, fileName, extraction } with X-Admin-Role: demo-admin
-    pub = client.post(
+    # 2. Verify X-Admin-Role alone cannot bypass token auth (401) and bad token returns 403
+    unauth_pub = client.post(
         "/api/notices/publish",
         json={
             "draftId": draft_json["draftId"],
@@ -565,6 +565,31 @@ def test_member1_frontend_adapter_contracts(test_env):
             "extraction": draft_json["extraction"],
         },
         headers={"X-Admin-Role": "demo-admin"},
+    )
+    assert unauth_pub.status_code == 401
+
+    bad_pub = client.post(
+        "/api/notices/publish",
+        json={
+            "draftId": draft_json["draftId"],
+            "sourceUrl": draft_json["sourceUrl"],
+            "fileName": draft_json["fileName"],
+            "extraction": draft_json["extraction"],
+        },
+        headers={"X-Demo-Admin-Token": "wrong-token"},
+    )
+    assert bad_pub.status_code == 403
+
+    # 2b. Publish accepts { draftId, sourceUrl, fileName, extraction } with valid X-Demo-Admin-Token
+    pub = client.post(
+        "/api/notices/publish",
+        json={
+            "draftId": draft_json["draftId"],
+            "sourceUrl": draft_json["sourceUrl"],
+            "fileName": draft_json["fileName"],
+            "extraction": draft_json["extraction"],
+        },
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
     )
     assert pub.status_code == 201, pub.text
     pub_json = pub.json()
@@ -642,7 +667,7 @@ def test_feed_type_ward_and_backward_compatible_filters(test_env):
     client.post(
         "/api/notices/publish",
         json={"draftId": draft["draftId"], "extraction": draft["extraction"]},
-        headers={"X-Admin-Role": "demo-admin"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
     )
 
     # Create 2 citizen reports: Ward 4 and Ward 7

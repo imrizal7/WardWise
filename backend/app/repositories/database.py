@@ -1,7 +1,9 @@
 """SQLite-backed persistence and restricted local file storage for WardWise MVP."""
 
 import json
+import re
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,10 +36,11 @@ class WardWiseRepository:
 
         self.conn = sqlite3.connect(database_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
         self._init_schema()
 
     def _init_schema(self) -> None:
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS documents (
@@ -167,7 +170,7 @@ class WardWiseRepository:
         warnings_json = json.dumps(extraction_warnings or [], ensure_ascii=False)
         created_at = utc_now_iso()
 
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO documents (
@@ -218,9 +221,10 @@ class WardWiseRepository:
 
     def get_document(self, document_id: str) -> Optional[Dict[str, Any]]:
         """Fetch stored document metadata and extracted text by ID."""
-        row = self.conn.execute(
-            "SELECT * FROM documents WHERE id = ?", (document_id,)
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM documents WHERE id = ?", (document_id,)
+            ).fetchone()
         if not row:
             return None
         return {
@@ -248,13 +252,25 @@ class WardWiseRepository:
 
     def resolve_issue_image_path(self, image_ref: Optional[str]) -> Optional[str]:
         """Verify an opaque imageRef exists in restricted storage and return its internal path."""
-        if not image_ref:
+        if not image_ref or not re.fullmatch(r"img_[0-9a-f]{12}\.(jpg|jpeg|png|webp)", image_ref):
             return None
-        safe_ref = Path(image_ref).name
-        candidate = self.issue_image_dir / safe_ref
+        candidate = (self.issue_image_dir / image_ref).resolve()
+        if candidate.parent != self.issue_image_dir.resolve():
+            return None
         if candidate.is_file():
             return str(candidate)
         return None
+
+    def get_issue_image_path(self, issue_id: str) -> Optional[Path]:
+        """Look up an issue report's image path strictly inside issue_image_dir."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT image_ref FROM issue_reports WHERE id = ?", (issue_id,)
+            ).fetchone()
+        if not row or not row["image_ref"]:
+            return None
+        resolved = self.resolve_issue_image_path(row["image_ref"])
+        return Path(resolved) if resolved else None
 
     def publish_notice(
         self,
@@ -306,13 +322,15 @@ class WardWiseRepository:
             "budgetText": notice.budgetText,
             "tenderReference": notice.tenderReference,
             "keyPoints": notice.keyPoints,
+            "missingFields": notice.missingFields,
+            "uncertainties": notice.uncertainties,
             "sourcePages": notice.sourcePages,
             "fileName": notice.fileName,
             "pageCount": notice.pageCount,
             "publishedByRole": notice.publishedByRole,
         }
 
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO notices (
@@ -384,9 +402,10 @@ class WardWiseRepository:
 
     def get_notice(self, notice_id: str) -> Optional[NoticeRecord]:
         """Retrieve a published notice by ID."""
-        row = self.conn.execute(
-            "SELECT * FROM notices WHERE id = ?", (notice_id,)
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM notices WHERE id = ?", (notice_id,)
+            ).fetchone()
         if not row:
             return None
         return NoticeRecord(
@@ -457,6 +476,7 @@ class WardWiseRepository:
             "locationText": report.locationText,
             "hasImage": report.hasImage,
             "imageRef": safe_image_ref,
+            "imageUrl": f"/api/issues/{report.id}/image" if has_image else None,
             "disclaimer": report.disclaimer,
         }
 
@@ -478,7 +498,7 @@ class WardWiseRepository:
             metadata=metadata,
         )
 
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO issue_reports (
@@ -541,24 +561,26 @@ class WardWiseRepository:
         fetch_limit = limit if ward_norm is None else max(limit * 5, 200)
 
         if post_type is not None:
-            rows = self.conn.execute(
-                """
-                SELECT * FROM feed_posts
-                WHERE post_type = ?
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (post_type.value, fetch_limit),
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM feed_posts
+                    WHERE post_type = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (post_type.value, fetch_limit),
+                ).fetchall()
         else:
-            rows = self.conn.execute(
-                """
-                SELECT * FROM feed_posts
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (fetch_limit,),
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM feed_posts
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (fetch_limit,),
+                ).fetchall()
 
         posts = [
             FeedPost(
@@ -610,7 +632,7 @@ class WardWiseRepository:
         evidence_payload = [
             e.model_dump() if hasattr(e, "model_dump") else e for e in evidence
         ]
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO questions (

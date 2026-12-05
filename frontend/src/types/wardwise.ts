@@ -37,8 +37,16 @@ export interface NoticeExtraction {
 
 export interface NoticeAnalyzeResponse {
   draftId?: string;
+  documentId?: string;
   fileName?: string;
+  mimeType?: string;
+  pageCount?: number;
   sourceUrl?: string | null;
+  language?: string;
+  status?: string;
+  extractionMethod?: string | null;
+  detectedLanguages?: string[];
+  extractionWarnings?: string[];
   extraction: NoticeExtraction;
 }
 
@@ -69,6 +77,11 @@ export interface IssueAnalysisResponse {
   missingDetails: string[];
   confidence: ConfidenceLevel;
   caveats: string[];
+  imageRef?: string | null;
+  observations?: string[];
+  possibleImpact?: string | null;
+  complaintDraftEn?: string | null;
+  complaintDraftNe?: string | null;
 }
 
 export interface CreateIssueRequest {
@@ -83,6 +96,7 @@ export interface CreateIssueRequest {
 
 export interface OfficialNoticeFeedItem {
   id: string;
+  feedPostId?: string;
   recordType: 'official_source_notice';
   createdAt: string;
   importedAt?: string;

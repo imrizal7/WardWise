@@ -4,6 +4,7 @@ import inspect
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -203,3 +204,37 @@ async def create_issue_endpoint(
 
     report, feed_post_id, feed_item = repo.create_issue_report(payload)
     return IssueCreateResponse(item=feed_item, report=report, feedPostId=feed_post_id)
+
+
+_ISSUE_EXT_TO_MIME = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
+@router.get(
+    "/{issue_id}/image",
+    summary="Retrieve a citizen issue image via validated opaque issue ID",
+)
+def get_issue_image_endpoint(
+    issue_id: str,
+    repo: WardWiseRepository = Depends(get_repository),
+) -> FileResponse:
+    """Serve an uploaded citizen issue image without exposing internal filesystem paths."""
+    image_path = repo.get_issue_image_path(issue_id)
+    if image_path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue image not found.",
+        )
+    media_type = _ISSUE_EXT_TO_MIME.get(image_path.suffix.lower(), "application/octet-stream")
+    return FileResponse(
+        path=str(image_path),
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=300",
+        },
+    )

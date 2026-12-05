@@ -205,6 +205,26 @@ def _extract_with_gemini_multimodal(
     )
 
 
+def _has_garbled_or_incomplete_pdf_text(
+    pages: list[ExtractedNoticePage],
+    page_count: int,
+    warnings: list[str],
+) -> bool:
+    """Detect scanned, mixed-scanned, or garbled legacy-font PDFs that need Gemini OCR."""
+    formatted_text = _format_pages_text(pages)
+    total_non_ws = sum(len("".join(p.text.split())) for p in pages)
+    if total_non_ws < 20 or not formatted_text:
+        return True
+    # Mixed digital/scanned PDF: some pages have no selectable text
+    empty_pages = sum(1 for p in pages if not p.text or not p.text.strip())
+    if page_count > 1 and empty_pages > 0:
+        return True
+    # Replacement characters (\ufffd) or excessive non-printable chars indicate broken font encoding
+    if "\ufffd" in formatted_text:
+        return True
+    return False
+
+
 def extract_notice_from_file(
     file_bytes: bytes,
     mime_type: str,
@@ -223,8 +243,7 @@ def extract_notice_from_file(
     if normalized_mime == "application/pdf":
         pages, page_count, warnings = _extract_pdf_with_pypdf(raw_bytes)
         formatted_text = _format_pages_text(pages)
-        total_non_ws = sum(len("".join(p.text.split())) for p in pages)
-        if total_non_ws >= 20 and formatted_text:
+        if not _has_garbled_or_incomplete_pdf_text(pages, page_count, warnings):
             result = NoticeFileExtractionResult(
                 extractedText=formatted_text,
                 pageCount=page_count,
@@ -235,7 +254,7 @@ def extract_notice_from_file(
             )
             return result.model_dump()
 
-        # Scanned/image-only PDF fallback using Gemini multimodal
+        # Scanned, mixed, or legacy-font PDF fallback using Gemini multimodal
         multimodal_result = _extract_with_gemini_multimodal(
             raw_bytes,
             "application/pdf",

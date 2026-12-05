@@ -388,6 +388,40 @@ export function ReportIssuePage() {
                 </div>
               ) : null}
 
+              {analysis.observations && analysis.observations.length > 0 ? (
+                <div className="ww-alert ww-alert-info" style={{ marginBottom: '0.9rem' }}>
+                  <strong>Visual Observations:</strong>
+                  <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem' }}>
+                    {analysis.observations.map((obs, idx) => (
+                      <li key={idx}>{obs}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {analysis.possibleImpact ? (
+                <div className="ww-alert ww-alert-info" style={{ marginBottom: '0.9rem' }}>
+                  <strong>Possible Impact:</strong> {analysis.possibleImpact}
+                </div>
+              ) : null}
+
+              {analysis.complaintDraftEn || analysis.complaintDraftNe ? (
+                <div className="ww-grid-2" style={{ marginBottom: '0.9rem' }}>
+                  {analysis.complaintDraftEn ? (
+                    <div className="ww-card" style={{ backgroundColor: 'var(--bg-page)', padding: '0.75rem' }}>
+                      <div className="ww-label">Draft Summary (English)</div>
+                      <p style={{ margin: 0, fontSize: '0.88rem' }}>{analysis.complaintDraftEn}</p>
+                    </div>
+                  ) : null}
+                  {analysis.complaintDraftNe ? (
+                    <div className="ww-card" style={{ backgroundColor: 'var(--bg-page)', padding: '0.75rem' }}>
+                      <div className="ww-label">मस्यौदा सारांश (Nepali)</div>
+                      <p style={{ margin: 0, fontSize: '0.88rem' }}>{analysis.complaintDraftNe}</p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               {analysis.caveats.length > 0 ? (
                 <div className="ww-alert ww-alert-info" style={{ marginBottom: '0.9rem' }}>
                   <strong>Notes:</strong> {analysis.caveats.join(' · ')}

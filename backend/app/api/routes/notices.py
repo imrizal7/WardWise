@@ -37,7 +37,7 @@ router = APIRouter(prefix="/notices", tags=["notices"])
 )
 async def analyze_notice_endpoint(
     file: UploadFile = File(...),
-    language: str = Form(default="en"),
+    language: str = Form(default="both"),
     sourceUrl: Optional[str] = Form(default=None),
     settings: Settings = Depends(get_settings),
     repo: WardWiseRepository = Depends(get_repository),

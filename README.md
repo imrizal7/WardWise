@@ -133,9 +133,9 @@ Instead of automatically publishing AI-generated information, WardWise includes 
 | Backend | Python, FastAPI | APIs, validation and orchestration |
 | AI | Google Gemini API | Notice understanding, Q&A and issue classification |
 | Validation | Pydantic | Structured AI responses and API validation |
-| Document processing | pypdf | PDF text extraction |
-| Database | Firebase Firestore | Application data persistence |
-| File storage | Firebase Storage | Public notice PDFs and issue images |
+| Document processing | pypdf + Gemini Multimodal | Digital PDF text extraction & scanned/image OCR |
+| Database | SQLite (active MVP) | Local application data persistence (`WardWiseRepository`) |
+| File storage | Local disk (active MVP) | Restricted local storage (`UPLOAD_DIR`) for notices and issue images |
 | Development | Google AI Studio, Antigravity | AI development and integration |
 
 The proposed stack is subject to the official GDG starter requirements and mentor guidance. Any mandatory starter or integration requirement takes priority.
