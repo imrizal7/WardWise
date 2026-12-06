@@ -1,4 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
+import { isSafeHttpUrl } from '../../services/api';
 import type { OfficialNoticeFeedItem } from '../../types/wardwise';
 
 interface NoticeCardProps {
@@ -83,7 +84,7 @@ export function NoticeCard({ item }: NoticeCardProps) {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
-          {item.sourceUrl ? (
+          {isSafeHttpUrl(item.sourceUrl) ? (
             <a
               href={item.sourceUrl}
               target="_blank"

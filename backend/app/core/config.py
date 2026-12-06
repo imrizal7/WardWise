@@ -22,11 +22,12 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "WardWise API"
     APP_VERSION: str = "0.1.0"
+    APP_ENV: str = "development"
     DEBUG: bool = False
 
     # Gemini AI (kept strictly on backend)
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # Optional Firebase settings
     FIREBASE_PROJECT_ID: str = ""

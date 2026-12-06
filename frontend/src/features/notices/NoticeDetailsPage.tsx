@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { StatusBanner } from '../../components/common/StatusBanner';
-import { ApiError, getNoticeById, setMockModeOverride } from '../../services/api';
+import { ApiError, getFeed, getNoticeById, isSafeHttpUrl, setMockModeOverride } from '../../services/api';
 import type { OfficialNoticeFeedItem } from '../../types/wardwise';
 import { NoticeQaPanel } from '../questions/NoticeQaPanel';
 
@@ -14,25 +14,45 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const stateNotice = (location.state as { notice?: OfficialNoticeFeedItem } | null)?.notice;
-  const matchingStateNotice = stateNotice && stateNotice.id === id ? stateNotice : null;
 
-  const [notice, setNotice] = useState<OfficialNoticeFeedItem | null>(matchingStateNotice);
-  const [loadingNotice, setLoadingNotice] = useState<boolean>(!matchingStateNotice);
+  const [notice, setNotice] = useState<OfficialNoticeFeedItem | null>(stateNotice ?? null);
+  const [loadingNotice, setLoadingNotice] = useState<boolean>(!stateNotice);
   const [noticeError, setNoticeError] = useState<{ message: string; isNetwork: boolean } | null>(
     null
   );
 
   useEffect(() => {
-    if (!id || matchingStateNotice) return;
-
+    if (stateNotice || !id) return;
     let active = true;
 
     async function fetchNotice() {
+      if (!id) return;
       try {
-        const res = await getNoticeById(id!);
+        if (!mockMode) {
+          try {
+            const direct = await getNoticeById(id);
+            if (!active) return;
+            setNotice(direct);
+            setNoticeError(null);
+            return;
+          } catch (directErr) {
+            if (directErr instanceof ApiError && directErr.isNetworkError) {
+              throw directErr;
+            }
+          }
+        }
+        const res = await getFeed({ type: 'official_source_notice' });
+        const found = res.items.find(
+          (item): item is OfficialNoticeFeedItem =>
+            item.recordType === 'official_source_notice' && item.id === id
+        );
         if (!active) return;
-        setNotice(res.item);
-        setNoticeError(null);
+        if (!found) {
+          setNoticeError({ message: 'Notice not found.', isNetwork: false });
+        } else {
+          setNotice(found);
+          setNoticeError(null);
+        }
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiError) {
@@ -49,12 +69,9 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
     return () => {
       active = false;
     };
-  }, [id, matchingStateNotice, mockMode]);
+  }, [id, stateNotice, mockMode]);
 
-  const activeNotice = matchingStateNotice ?? notice;
-  const isLoading = !matchingStateNotice && loadingNotice;
-
-  if (isLoading) {
+  if (loadingNotice) {
     return (
       <div className="ww-card" aria-busy="true">
         Loading notice details...
@@ -62,7 +79,7 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
     );
   }
 
-  if (noticeError || !activeNotice) {
+  if (noticeError || !notice) {
     return (
       <div className="ww-stack">
         <StatusBanner
@@ -88,7 +105,7 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
     );
   }
 
-  const { extraction } = activeNotice;
+  const { extraction } = notice;
 
   return (
     <div className="ww-stack">
@@ -102,7 +119,7 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
         <div className="ww-badge-row">
           <span className="ww-badge ww-badge-navy">Official Source Notice</span>
           <span className="ww-badge ww-badge-teal">
-            {activeNotice.aiSummaryLabel || 'AI-Generated Summary'}
+            {notice.aiSummaryLabel || 'AI-Generated Summary'}
           </span>
           {extraction.noticeType ? (
             <span className="ww-badge ww-badge-slate">{extraction.noticeType}</span>
@@ -115,9 +132,9 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
 
         <p style={{ margin: '0 0 1rem', color: 'var(--text-secondary)' }}>
           <strong>Original Document / Source:</strong>{' '}
-          {activeNotice.sourceUrl ? (
-            <a href={activeNotice.sourceUrl} target="_blank" rel="noreferrer">
-              {activeNotice.sourceUrl}
+          {isSafeHttpUrl(notice.sourceUrl) ? (
+            <a href={notice.sourceUrl} target="_blank" rel="noreferrer">
+              {notice.sourceUrl}
             </a>
           ) : (
             <span>Not provided</span>
@@ -219,7 +236,7 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
         ) : null}
       </article>
 
-      <NoticeQaPanel noticeId={activeNotice.id} onSyncMockMode={onSyncMockMode} />
+      <NoticeQaPanel noticeId={notice.id} onSyncMockMode={onSyncMockMode} />
     </div>
   );
 }

@@ -97,6 +97,7 @@ WEBP_BYTES = b"RIFF\x24\x00\x00\x00WEBP" + b"\x00" * 24
 def integration_env(tmp_path: Path):
     """Create a TestClient backed by the real GeminiServiceBridge and temp SQLite DB."""
     settings = Settings(
+        _env_file=None,
         DATABASE_PATH=str(tmp_path / "integration.db"),
         UPLOAD_DIR=str(tmp_path / "uploads"),
         DEMO_ADMIN_TOKEN="test-demo-token",

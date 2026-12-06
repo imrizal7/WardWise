@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 
 from app.core.config import Settings, get_settings
 from app.core.security import (
+    read_upload_bounded,
     require_demo_admin,
     validate_notice_upload,
     validate_optional_source_url,
@@ -45,7 +46,7 @@ async def analyze_notice_endpoint(
 ) -> NoticeAnalyzeResponse:
     """Extract text via extractNoticeFromFile() and analyze via analyzeNotice() without publishing."""
     cleaned_source_url = validate_optional_source_url(sourceUrl)
-    file_bytes = await file.read()
+    file_bytes = await read_upload_bounded(file, settings.max_pdf_bytes, label="Notice file")
     safe_name, resolved_mime = validate_notice_upload(
         filename=file.filename,
         content_type=file.content_type,

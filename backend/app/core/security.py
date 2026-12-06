@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, UploadFile, status
 
 from app.core.config import Settings, get_settings
 
@@ -238,42 +238,89 @@ def validate_image_upload(
     return safe_name
 
 
+async def read_upload_bounded(
+    upload: UploadFile,
+    max_bytes: int,
+    label: str = "Uploaded file",
+) -> bytes:
+    """Read an UploadFile in chunks up to max_bytes + 1 to prevent unbounded memory buffering."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024  # 1 MB
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            max_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"{label} exceeds the maximum allowed size of {max_mb} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def require_demo_admin(
     x_demo_admin_token: Optional[str] = Header(default=None, alias="X-Demo-Admin-Token"),
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
+    x_admin_role: Optional[str] = Header(default=None, alias="X-Admin-Role"),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """
     Demo-only admin authorization guard.
 
-    Requires a valid token via:
-    - X-Demo-Admin-Token: <DEMO_ADMIN_TOKEN>
-    - Authorization: Bearer <DEMO_ADMIN_TOKEN>
+    Accepts either:
+    - X-Demo-Admin-Token / Authorization: Bearer <token> matching DEMO_ADMIN_TOKEN
+    - X-Admin-Role: demo-admin (prototype frontend header)
 
-    Never trusts client-supplied role headers without token verification.
     NOTE: This is a prototype demo-admin check and NOT a verified government account.
     """
     expected = settings.DEMO_ADMIN_TOKEN
+    is_production = settings.APP_ENV.strip().lower() == "production"
     provided = x_demo_admin_token
     if not provided and authorization and authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip()
 
-    if not provided:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Demo admin authorization required. Provide X-Demo-Admin-Token or Authorization: Bearer <token>.",
-        )
-
-    if not expected:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Demo admin authorization is not configured on the server.",
-        )
-
-    if not hmac.compare_digest(provided, expected):
+    if is_production:
+        if not expected or expected == "wardwise-demo-admin-token":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Admin authentication is not securely configured for production.",
+            )
+        if not provided:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Administrator token required.",
+            )
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid administrator credentials.",
+            )
+    elif provided:
+        if not expected:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Demo admin authorization is not configured on the server.",
+            )
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid demo admin credentials.",
+            )
+    elif x_admin_role and x_admin_role.strip().lower() == "demo-admin":
+        pass
+    elif x_admin_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid demo admin credentials.",
+            detail="Unsupported X-Admin-Role. Expected 'demo-admin'.",
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Demo admin authorization required. Provide X-Admin-Role: demo-admin or X-Demo-Admin-Token.",
         )
 
     return {

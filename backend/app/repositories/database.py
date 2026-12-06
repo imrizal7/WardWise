@@ -1,7 +1,6 @@
 """SQLite-backed persistence and restricted local file storage for WardWise MVP."""
 
 import json
-import re
 import sqlite3
 import threading
 import uuid
@@ -34,13 +33,17 @@ class WardWiseRepository:
         if database_path != ":memory:":
             Path(database_path).parent.mkdir(parents=True, exist_ok=True)
 
+        self._lock = threading.RLock()
         self.conn = sqlite3.connect(database_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        self._lock = threading.RLock()
+        with self._lock:
+            self.conn.execute("PRAGMA busy_timeout = 5000;")
+            if database_path != ":memory:":
+                self.conn.execute("PRAGMA journal_mode = WAL;")
         self._init_schema()
 
     def _init_schema(self) -> None:
-        with self._lock, self.conn:
+        with self.conn:
             self.conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS documents (
@@ -162,7 +165,9 @@ class WardWiseRepository:
     ) -> str:
         """Persist uploaded notice bytes, extracted page text, and extraction metadata."""
         doc_id = f"doc_{uuid.uuid4().hex[:12]}"
-        storage_path = self.pdf_dir / f"{doc_id}_{file_name}"
+        storage_path = (self.pdf_dir / f"{doc_id}_{file_name}").resolve()
+        if not storage_path.is_relative_to(self.pdf_dir.resolve()):
+            raise ValueError("Invalid notice storage path.")
         storage_path.write_bytes(file_bytes)
 
         pages_json = json.dumps([p.model_dump() for p in pages], ensure_ascii=False)
@@ -252,25 +257,13 @@ class WardWiseRepository:
 
     def resolve_issue_image_path(self, image_ref: Optional[str]) -> Optional[str]:
         """Verify an opaque imageRef exists in restricted storage and return its internal path."""
-        if not image_ref or not re.fullmatch(r"img_[0-9a-f]{12}\.(jpg|jpeg|png|webp)", image_ref):
+        if not image_ref:
             return None
-        candidate = (self.issue_image_dir / image_ref).resolve()
-        if candidate.parent != self.issue_image_dir.resolve():
-            return None
+        safe_ref = Path(image_ref).name
+        candidate = self.issue_image_dir / safe_ref
         if candidate.is_file():
             return str(candidate)
         return None
-
-    def get_issue_image_path(self, issue_id: str) -> Optional[Path]:
-        """Look up an issue report's image path strictly inside issue_image_dir."""
-        with self._lock:
-            row = self.conn.execute(
-                "SELECT image_ref FROM issue_reports WHERE id = ?", (issue_id,)
-            ).fetchone()
-        if not row or not row["image_ref"]:
-            return None
-        resolved = self.resolve_issue_image_path(row["image_ref"])
-        return Path(resolved) if resolved else None
 
     def publish_notice(
         self,
@@ -322,8 +315,6 @@ class WardWiseRepository:
             "budgetText": notice.budgetText,
             "tenderReference": notice.tenderReference,
             "keyPoints": notice.keyPoints,
-            "missingFields": notice.missingFields,
-            "uncertainties": notice.uncertainties,
             "sourcePages": notice.sourcePages,
             "fileName": notice.fileName,
             "pageCount": notice.pageCount,
@@ -476,7 +467,6 @@ class WardWiseRepository:
             "locationText": report.locationText,
             "hasImage": report.hasImage,
             "imageRef": safe_image_ref,
-            "imageUrl": f"/api/issues/{report.id}/image" if has_image else None,
             "disclaimer": report.disclaimer,
         }
 
@@ -560,8 +550,8 @@ class WardWiseRepository:
         ward_norm = ward.strip().lower() if ward and ward.strip() else None
         fetch_limit = limit if ward_norm is None else max(limit * 5, 200)
 
-        if post_type is not None:
-            with self._lock:
+        with self._lock:
+            if post_type is not None:
                 rows = self.conn.execute(
                     """
                     SELECT * FROM feed_posts
@@ -571,8 +561,7 @@ class WardWiseRepository:
                     """,
                     (post_type.value, fetch_limit),
                 ).fetchall()
-        else:
-            with self._lock:
+            else:
                 rows = self.conn.execute(
                     """
                     SELECT * FROM feed_posts

@@ -728,4 +728,56 @@ def test_feed_type_ward_and_backward_compatible_filters(test_env):
     assert invalid.status_code == 422
 
 
+def test_production_admin_auth_fails_closed(test_env):
+    """In APP_ENV=production, X-Admin-Role: demo-admin must be rejected and default token rejected."""
+    client, repo, _ = test_env
+    pdf_bytes = _build_pdf_bytes(["Ward 2 Public Notice for Road Maintenance."])
+    draft = client.post(
+        "/api/notices/analyze",
+        files={"file": ("ward2.pdf", pdf_bytes, "application/pdf")},
+    ).json()
+    payload = {"draftId": draft["draftId"], "extraction": draft["extraction"]}
+
+    prod_settings = Settings(
+        APP_ENV="production",
+        DATABASE_PATH=repo.database_path,
+        UPLOAD_DIR=str(repo.upload_dir),
+        DEMO_ADMIN_TOKEN="strong-prod-token-123",
+    )
+    client.app.dependency_overrides[get_settings] = lambda: prod_settings
+
+    # X-Admin-Role alone must fail closed (401)
+    res_role = client.post(
+        "/api/notices/publish",
+        json=payload,
+        headers={"X-Admin-Role": "demo-admin"},
+    )
+    assert res_role.status_code == 401
+
+    # Default demo token in production must fail closed (503)
+    default_prod_settings = Settings(
+        APP_ENV="production",
+        DATABASE_PATH=repo.database_path,
+        UPLOAD_DIR=str(repo.upload_dir),
+        DEMO_ADMIN_TOKEN="wardwise-demo-admin-token",
+    )
+    client.app.dependency_overrides[get_settings] = lambda: default_prod_settings
+    res_default = client.post(
+        "/api/notices/publish",
+        json=payload,
+        headers={"X-Demo-Admin-Token": "wardwise-demo-admin-token"},
+    )
+    assert res_default.status_code == 503
+
+    # Valid non-default token succeeds
+    client.app.dependency_overrides[get_settings] = lambda: prod_settings
+    res_ok = client.post(
+        "/api/notices/publish",
+        json=payload,
+        headers={"X-Demo-Admin-Token": "strong-prod-token-123"},
+    )
+    assert res_ok.status_code == 201
+
+
+
 

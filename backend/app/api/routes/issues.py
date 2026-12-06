@@ -9,7 +9,11 @@ from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.config import Settings, get_settings
-from app.core.security import detect_image_mime_type, validate_image_upload
+from app.core.security import (
+    detect_image_mime_type,
+    read_upload_bounded,
+    validate_image_upload,
+)
 from app.repositories.database import WardWiseRepository, get_repository
 from app.schemas.issue import (
     IssueAnalysisResponse,
@@ -74,7 +78,7 @@ async def analyze_issue_endpoint(
     image_ref: Optional[str] = None
 
     if image is not None and image.filename:
-        image_bytes = await image.read()
+        image_bytes = await read_upload_bounded(image, settings.max_image_bytes, label="Image")
         safe_name = validate_image_upload(
             filename=image.filename,
             content_type=image.content_type,
@@ -148,7 +152,7 @@ async def create_issue_endpoint(
 
         uploaded = form.get("image")
         if isinstance(uploaded, (UploadFile, StarletteUploadFile)) and uploaded.filename:
-            image_bytes = await uploaded.read()
+            image_bytes = await read_upload_bounded(uploaded, settings.max_image_bytes, label="Image")
             safe_name = validate_image_upload(
                 filename=uploaded.filename,
                 content_type=uploaded.content_type,
