@@ -168,12 +168,13 @@ export function ReportIssuePage() {
             </span>
           </div>
           <h2 style={{ margin: '0 0 0.4rem', color: 'var(--navy-900)' }}>
-            Report Saved for Community Review
+            Report Submitted for Moderator Review
           </h2>
           <p style={{ margin: '0 0 1rem', color: 'var(--text-secondary)' }}>
             Your report ({ISSUE_CATEGORY_LABELS[submittedReport.category]}) at{' '}
-            <strong>{submittedReport.location}</strong> has been added to the community feed with
-            status <code>{submittedReport.status}</code>.
+            <strong>{submittedReport.location}</strong> has been saved with status{' '}
+            <code>{submittedReport.status}</code>. It will appear in the public Community Feed once
+            reviewed and approved by a moderator.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
             <Link to="/" className="ww-btn ww-btn-primary" style={{ textDecoration: 'none' }}>

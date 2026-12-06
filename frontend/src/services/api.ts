@@ -522,7 +522,7 @@ export async function createIssue(
     formData.append('image', payload.photoFile);
   }
 
-  const raw = await requestJson<CitizenIssueFeedItem | { item: CitizenIssueFeedItem }>(
+  const raw = await requestJson<Record<string, unknown>>(
     '/api/issues',
     {
       method: 'POST',
@@ -530,6 +530,74 @@ export async function createIssue(
     }
   );
 
-  const item = 'item' in raw ? raw.item : raw;
-  return { item: normalizeFeedItem(item) as CitizenIssueFeedItem, isMock: false };
+  if (raw.item && typeof raw.item === 'object') {
+    return {
+      item: normalizeFeedItem(raw.item as Record<string, unknown>) as CitizenIssueFeedItem,
+      isMock: false,
+    };
+  }
+  const rep = (raw.report && typeof raw.report === 'object' ? raw.report : raw) as Record<
+    string,
+    unknown
+  >;
+  const rawCategory = String(rep.category || payload.category || 'other') as IssueCategory;
+  return {
+    item: {
+      id: String(rep.id || ''),
+      recordType: 'citizen_issue_report',
+      createdAt: String(rep.createdAt || new Date().toISOString()),
+      status: String(rep.status || 'awaiting_review'),
+      category: ALLOWED_ISSUE_CATEGORIES.has(rawCategory) ? rawCategory : 'other',
+      description: String(rep.description || payload.description),
+      aiSummary: rep.summary ? String(rep.summary) : payload.aiSummary || null,
+      location: String(rep.locationText || payload.location),
+      ward: rep.ward ? String(rep.ward) : payload.ward || null,
+      photoUrl: null,
+      citizenLabel: 'Citizen-submitted · Awaiting review',
+    },
+    isMock: false,
+  };
+}
+
+export interface PendingIssueReport {
+  id: string;
+  category: IssueCategory;
+  summary: string;
+  description: string;
+  ward?: string | null;
+  landmark?: string | null;
+  locationText?: string | null;
+  hasImage: boolean;
+  status: string;
+  createdAt: string;
+}
+
+export async function getPendingIssues(adminToken: string): Promise<PendingIssueReport[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  return requestJson<PendingIssueReport[]>('/api/issues/pending', {
+    headers: {
+      'X-Demo-Admin-Token': adminToken.trim(),
+    },
+  });
+}
+
+export async function moderateIssue(
+  issueId: string,
+  action: 'approve' | 'reject',
+  adminToken: string
+): Promise<{ status: string }> {
+  const res = await requestJson<{ report: { status: string } }>(
+    `/api/issues/${encodeURIComponent(issueId)}/moderate`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Demo-Admin-Token': adminToken.trim(),
+      },
+      body: JSON.stringify({ action }),
+    }
+  );
+  return { status: res.report.status };
 }

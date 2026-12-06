@@ -429,10 +429,9 @@ class WardWiseRepository:
 
     def create_issue_report(
         self, payload: IssueCreateRequest
-    ) -> tuple[IssueReportRecord, str, FeedPost]:
-        """Persist a citizen-confirmed issue report with status awaiting_review and link to feed."""
+    ) -> tuple[IssueReportRecord, Optional[str], Optional[FeedPost]]:
+        """Persist a citizen-confirmed issue report with status awaiting_review (held from public feed until approved)."""
         report_id = f"issue_{uuid.uuid4().hex[:12]}"
-        feed_post_id = f"post_{uuid.uuid4().hex[:12]}"
         created_at = utc_now_iso()
 
         image_storage_path = self.resolve_issue_image_path(payload.imageRef)
@@ -454,38 +453,6 @@ class WardWiseRepository:
             hasImage=has_image,
             status="awaiting_review",
             createdAt=created_at,
-        )
-
-        title = f"{payload.category.value.replace('_', ' ').title()} report"
-        if payload.ward:
-            title = f"{title} ({payload.ward})"
-
-        metadata = {
-            "description": report.description,
-            "ward": report.ward,
-            "landmark": report.landmark,
-            "locationText": report.locationText,
-            "hasImage": report.hasImage,
-            "imageRef": safe_image_ref,
-            "disclaimer": report.disclaimer,
-        }
-
-        feed_item = FeedPost(
-            id=feed_post_id,
-            postType=FeedPostType.CITIZEN_ISSUE_REPORT,
-            referenceId=report.id,
-            title=title,
-            summary=report.summary,
-            summaryNe=None,
-            category=report.category.value,
-            issuingAuthority=None,
-            sourceUrl=None,
-            location=combined_location,
-            status=report.status,
-            isAiSummary=False,
-            isVerifiedGovernment=False,
-            createdAt=report.createdAt,
-            metadata=metadata,
         )
 
         with self._lock, self.conn:
@@ -511,34 +478,138 @@ class WardWiseRepository:
                 ),
             )
 
-            self.conn.execute(
+        return report, None, None
+
+    def list_pending_issues(self, limit: int = 50) -> List[IssueReportRecord]:
+        """Return citizen issue reports awaiting moderator review, newest first."""
+        with self._lock:
+            rows = self.conn.execute(
                 """
-                INSERT INTO feed_posts (
-                    id, post_type, reference_id, title, summary, summary_ne,
-                    category, issuing_authority, source_url, location, status,
-                    is_ai_summary, is_verified_government, created_at, metadata_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                SELECT * FROM issue_reports
+                WHERE status = 'awaiting_review'
+                ORDER BY created_at DESC
+                LIMIT ?
                 """,
-                (
-                    feed_item.id,
-                    feed_item.postType.value,
-                    feed_item.referenceId,
-                    feed_item.title,
-                    feed_item.summary,
-                    feed_item.summaryNe,
-                    feed_item.category,
-                    feed_item.issuingAuthority,
-                    feed_item.sourceUrl,
-                    feed_item.location,
-                    feed_item.status,
-                    0,
-                    0,
-                    feed_item.createdAt,
-                    json.dumps(feed_item.metadata, ensure_ascii=False),
-                ),
+                (limit,),
+            ).fetchall()
+        return [
+            IssueReportRecord(
+                id=row["id"],
+                category=IssueCategory(row["category"]),
+                summary=row["summary"],
+                description=row["description"],
+                ward=row["ward"],
+                landmark=row["landmark"],
+                locationText=row["location_text"],
+                hasImage=row["image_storage_path"] is not None,
+                status=row["status"],
+                createdAt=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def moderate_issue_report(
+        self, issue_id: str, action: str
+    ) -> Optional[tuple[IssueReportRecord, Optional[str], Optional[FeedPost]]]:
+        """Approve or reject a pending citizen issue report. Approving publishes it to feed_posts."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM issue_reports WHERE id = ?", (issue_id,)
+            ).fetchone()
+            if not row:
+                return None
+
+            new_status = "approved" if action == "approve" else "rejected"
+            report = IssueReportRecord(
+                id=row["id"],
+                category=IssueCategory(row["category"]),
+                summary=row["summary"],
+                description=row["description"],
+                ward=row["ward"],
+                landmark=row["landmark"],
+                locationText=row["location_text"],
+                hasImage=row["image_storage_path"] is not None,
+                status=new_status,
+                createdAt=row["created_at"],
             )
 
-        return report, feed_post_id, feed_item
+            feed_post_id: Optional[str] = None
+            feed_item: Optional[FeedPost] = None
+
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE issue_reports SET status = ? WHERE id = ?",
+                    (new_status, issue_id),
+                )
+
+                if action == "approve":
+                    existing = self.conn.execute(
+                        "SELECT id FROM feed_posts WHERE reference_id = ? AND post_type = ?",
+                        (issue_id, FeedPostType.CITIZEN_ISSUE_REPORT.value),
+                    ).fetchone()
+                    if not existing:
+                        feed_post_id = f"post_{uuid.uuid4().hex[:12]}"
+                        location_parts = [
+                            p for p in [report.ward, report.landmark, report.locationText] if p
+                        ]
+                        combined_location = ", ".join(location_parts) if location_parts else None
+                        title = f"{report.category.value.replace('_', ' ').title()} report"
+                        if report.ward:
+                            title = f"{title} ({report.ward})"
+                        metadata = {
+                            "description": report.description,
+                            "ward": report.ward,
+                            "landmark": report.landmark,
+                            "locationText": report.locationText,
+                            "hasImage": report.hasImage,
+                            "imageRef": row["image_ref"],
+                            "disclaimer": report.disclaimer,
+                        }
+                        feed_item = FeedPost(
+                            id=feed_post_id,
+                            postType=FeedPostType.CITIZEN_ISSUE_REPORT,
+                            referenceId=report.id,
+                            title=title,
+                            summary=report.summary,
+                            summaryNe=None,
+                            category=report.category.value,
+                            issuingAuthority=None,
+                            sourceUrl=None,
+                            location=combined_location,
+                            status=new_status,
+                            isAiSummary=False,
+                            isVerifiedGovernment=False,
+                            createdAt=report.createdAt,
+                            metadata=metadata,
+                        )
+                        self.conn.execute(
+                            """
+                            INSERT INTO feed_posts (
+                                id, post_type, reference_id, title, summary, summary_ne,
+                                category, issuing_authority, source_url, location, status,
+                                is_ai_summary, is_verified_government, created_at, metadata_json
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                feed_item.id,
+                                feed_item.postType.value,
+                                feed_item.referenceId,
+                                feed_item.title,
+                                feed_item.summary,
+                                feed_item.summaryNe,
+                                feed_item.category,
+                                feed_item.issuingAuthority,
+                                feed_item.sourceUrl,
+                                feed_item.location,
+                                feed_item.status,
+                                0,
+                                0,
+                                feed_item.createdAt,
+                                json.dumps(feed_item.metadata, ensure_ascii=False),
+                            ),
+                        )
+
+            return report, feed_post_id, feed_item
 
     def list_feed_posts(
         self,

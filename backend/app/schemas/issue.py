@@ -71,6 +71,20 @@ class IssueReportRecord(BaseModel):
 class IssueCreateResponse(BaseModel):
     """Response returned by POST /api/issues."""
 
-    item: FeedPost
+    item: Optional[FeedPost] = None
     report: IssueReportRecord
-    feedPostId: str
+    feedPostId: Optional[str] = None
+
+
+class IssueModerationRequest(BaseModel):
+    """Admin moderation action for a pending citizen issue report."""
+
+    action: str = Field(..., pattern="^(approve|reject)$")
+
+
+class IssueModerationResponse(BaseModel):
+    """Response returned by POST /api/issues/{issue_id}/moderate."""
+
+    report: IssueReportRecord
+    item: Optional[FeedPost] = None
+    feedPostId: Optional[str] = None

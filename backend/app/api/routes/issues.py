@@ -12,6 +12,7 @@ from app.core.config import Settings, get_settings
 from app.core.security import (
     detect_image_mime_type,
     read_upload_bounded,
+    require_demo_admin,
     validate_image_upload,
 )
 from app.repositories.database import WardWiseRepository, get_repository
@@ -20,6 +21,9 @@ from app.schemas.issue import (
     IssueCategory,
     IssueCreateRequest,
     IssueCreateResponse,
+    IssueModerationRequest,
+    IssueModerationResponse,
+    IssueReportRecord,
 )
 from app.services.ai_client import (
     AIServiceBadRequestError,
@@ -208,6 +212,41 @@ async def create_issue_endpoint(
 
     report, feed_post_id, feed_item = repo.create_issue_report(payload)
     return IssueCreateResponse(item=feed_item, report=report, feedPostId=feed_post_id)
+
+
+@router.get(
+    "/pending",
+    response_model=list[IssueReportRecord],
+    summary="List citizen issue reports awaiting moderator review (demo-admin)",
+)
+def list_pending_issues_endpoint(
+    _admin_context: dict = Depends(require_demo_admin),
+    repo: WardWiseRepository = Depends(get_repository),
+) -> list[IssueReportRecord]:
+    """Return all citizen issue reports with status awaiting_review."""
+    return repo.list_pending_issues()
+
+
+@router.post(
+    "/{issue_id}/moderate",
+    response_model=IssueModerationResponse,
+    summary="Approve or reject a pending citizen issue report (demo-admin)",
+)
+def moderate_issue_endpoint(
+    issue_id: str,
+    payload: IssueModerationRequest,
+    _admin_context: dict = Depends(require_demo_admin),
+    repo: WardWiseRepository = Depends(get_repository),
+) -> IssueModerationResponse:
+    """Approve (publish to feed) or reject a pending citizen issue report."""
+    result = repo.moderate_issue_report(issue_id=issue_id, action=payload.action)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Issue report '{issue_id}' not found.",
+        )
+    report, feed_post_id, feed_item = result
+    return IssueModerationResponse(report=report, item=feed_item, feedPostId=feed_post_id)
 
 
 _ISSUE_EXT_TO_MIME = {
