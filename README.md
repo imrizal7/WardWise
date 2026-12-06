@@ -148,6 +148,15 @@ The current focus is on making public information easier to understand and impro
 - Secret files must never be committed to the public repository.
 - AI-generated information should be reviewed against the original public notice before being treated as authoritative.
 
+
+## Team
+
+| Name | GitHub |
+|---|---|
+| Sudarshan Rijal | [@imrizal7](https://github.com/imrizal7) |
+| Sushant Roy Yadav | [@sushantroy404](https://github.com/sushantroy404) |
+| Sakshyam Timsina | [@sakshyam-hola](https://github.com/sakshyam-hola) |
+
 ---
 
 **WardWise — Making public information easier to understand and access.**
