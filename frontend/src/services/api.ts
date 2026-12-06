@@ -324,7 +324,8 @@ export async function getNoticeById(noticeId: string): Promise<OfficialNoticeFee
 
 export async function analyzeNotice(
   file: File,
-  sourceUrl?: string
+  sourceUrl?: string,
+  language = 'both'
 ): Promise<{ data: NoticeAnalyzeResponse; isMock: boolean }> {
   if (isMockModeEnabled()) {
     await new Promise((r) => setTimeout(r, 500));
@@ -334,7 +335,7 @@ export async function analyzeNotice(
   // Do NOT set Content-Type manually; browser sets multipart/form-data boundary
   const formData = new FormData();
   formData.append('file', file);
-  formData.append('language', 'both');
+  formData.append('language', language);
   if (sourceUrl && sourceUrl.trim()) {
     formData.append('sourceUrl', sourceUrl.trim());
   }
@@ -368,7 +369,7 @@ export async function analyzeNotice(
 
 export async function publishNotice(
   payload: NoticePublishRequest,
-  adminRole = 'demo-admin'
+  adminTokenOrRole = 'demo-admin'
 ): Promise<{ item: OfficialNoticeFeedItem; isMock: boolean }> {
   if (isMockModeEnabled()) {
     await new Promise((r) => setTimeout(r, 350));
@@ -386,12 +387,18 @@ export async function publishNotice(
     return { item: created, isMock: true };
   }
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (adminTokenOrRole === 'demo-admin') {
+    headers['X-Admin-Role'] = 'demo-admin';
+  } else if (adminTokenOrRole.trim()) {
+    headers['X-Demo-Admin-Token'] = adminTokenOrRole.trim();
+  }
+
   const raw = await requestJson<Record<string, unknown>>('/api/notices/publish', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Admin-Role': adminRole,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 

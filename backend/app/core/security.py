@@ -315,7 +315,7 @@ def require_demo_admin(
     elif x_admin_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Unsupported X-Admin-Role. Expected 'demo-admin'.",
+            detail="Unsupported administrator role.",
         )
     else:
         raise HTTPException(
